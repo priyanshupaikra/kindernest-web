@@ -125,7 +125,12 @@ export default function AdminPortalPage() {
   const router = useRouter();
   const [authorized, setAuthorized] = useState(false);
   const [authChecked, setAuthChecked] = useState(false);
-  const [tab, setTab] = useState<AdminTab>('overview');
+  const [tab, setRawTab] = useState<AdminTab>('overview');
+  const [selectedRoomId, setSelectedRoomId] = useState<string | null>(null);
+  const setTab = (next: AdminTab) => {
+    setSelectedRoomId(null);
+    setRawTab(next);
+  };
 
   useEffect(() => {
     const s = getSession();
@@ -147,7 +152,19 @@ export default function AdminPortalPage() {
   const [collectedInvoiceIds, setCollectedInvoiceIds] = useState<string[]>([]);
   const [customCols, setCustomCols] = useState<string[]>(['Student Name', 'Room', 'Parents', 'Status']);
   const [newEventTitle, setNewEventTitle] = useState('');
-  const [newEventDate, setNewEventDate] = useState('2026-12-18');
+  const [newEventDate, setNewEventDate] = useState(() => {
+    const d = new Date();
+    return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`;
+  });
+  const [selectedCalendarDate, setSelectedCalendarDate] = useState(() => {
+    const d = new Date();
+    return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`;
+  });
+  const [calendarDayModalOpen, setCalendarDayModalOpen] = useState(false);
+  const [calendarMonth, setCalendarMonth] = useState(() => {
+    const d = new Date();
+    return { year: d.getFullYear(), month: d.getMonth() };
+  });
   const [newEventCategory, setNewEventCategory] = useState('School Event');
   const [editingEvent, setEditingEvent] = useState<{
     id: string;
@@ -163,6 +180,43 @@ export default function AdminPortalPage() {
   ]);
   const [newExpenseTitle, setNewExpenseTitle] = useState('');
   const [newExpenseAmount, setNewExpenseAmount] = useState('');
+  const [newExpenseDate, setNewExpenseDate] = useState(() => {
+    const d = new Date();
+    return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`;
+  });
+  const [expenseMonth, setExpenseMonth] = useState<{ year: number; month: number } | null>(() => {
+    const d = new Date();
+    return { year: d.getFullYear(), month: d.getMonth() };
+  });
+  const [expenseFromDate, setExpenseFromDate] = useState('');
+  const [expenseToDate, setExpenseToDate] = useState('');
+  const [openExpenseMenuId, setOpenExpenseMenuId] = useState<string | null>(null);
+  const [editingExpense, setEditingExpense] = useState<{
+    id: string;
+    title: string;
+    category: string;
+    amount: string;
+    date: string;
+  } | null>(null);
+
+  useEffect(() => {
+    if (!openExpenseMenuId) return;
+    const handlePointerDown = (e: MouseEvent) => {
+      const target = e.target as HTMLElement | null;
+      if (target && !target.closest('[data-expense-menu]')) {
+        setOpenExpenseMenuId(null);
+      }
+    };
+    const handleKeyDown = (e: KeyboardEvent) => {
+      if (e.key === 'Escape') setOpenExpenseMenuId(null);
+    };
+    document.addEventListener('mousedown', handlePointerDown);
+    document.addEventListener('keydown', handleKeyDown);
+    return () => {
+      document.removeEventListener('mousedown', handlePointerDown);
+      document.removeEventListener('keydown', handleKeyDown);
+    };
+  }, [openExpenseMenuId]);
   const [modal, setModal] = useState<AdminModal>(null);
   const [actionToast, setActionToast] = useState<string | null>(null);
   const [adminMsgTab, setAdminMsgTab] = useState<'parent' | 'staff'>('parent');
@@ -229,7 +283,6 @@ export default function AdminPortalPage() {
   const [dmBody, setDmBody] = useState('');
   const [sendingDm, setSendingDm] = useState(false);
   const [sentDirectMessages, setSentDirectMessages] = useState<Array<{ id: string; studentId: string; to: string; title: string; body: string; sentAt: string }>>([]);
-  const [selectedRoomId, setSelectedRoomId] = useState<string | null>(null);
   const [roomSection, setRoomSection] = useState<'students' | 'subjects' | 'message'>('students');
   const [roomStudentSearch, setRoomStudentSearch] = useState('');
   const [openRoomMenuId, setOpenRoomMenuId] = useState<string | null>(null);
@@ -500,8 +553,6 @@ export default function AdminPortalPage() {
       apiFetch<{
         school_name: string;
         branch_name: string;
-        currency: string;
-        timezone: string;
         settings: {
           logo_url: string;
           tagline: string;
@@ -512,8 +563,6 @@ export default function AdminPortalPage() {
           website: string;
           address: string;
           academic_year: string;
-          school_timings: string;
-          gst_registration_no: string;
         };
       }>('/admin/settings', { roleOverride: 'BRANCH_ADMIN' }),
     enabled: authorized,
@@ -523,8 +572,6 @@ export default function AdminPortalPage() {
   const [academyForm, setAcademyForm] = useState({
     school_name: '',
     branch_name: '',
-    currency: 'INR',
-    timezone: 'Asia/Kolkata',
     logo_url: '',
     tagline: 'Learn • Play • Grow',
     owner_name: '',
@@ -534,8 +581,6 @@ export default function AdminPortalPage() {
     website: '',
     address: '',
     academic_year: '2026-27',
-    school_timings: '08:30 AM – 01:30 PM',
-    gst_registration_no: '',
   });
   const [savingSettings, setSavingSettings] = useState(false);
   const [iconEditorSrc, setIconEditorSrc] = useState<string | null>(null);
@@ -555,8 +600,6 @@ export default function AdminPortalPage() {
     const hydrated = {
       school_name: data.school_name ?? '',
       branch_name: data.branch_name ?? '',
-      currency: data.currency ?? 'INR',
-      timezone: data.timezone ?? 'Asia/Kolkata',
       logo_url: data.settings?.logo_url ?? '',
       tagline: data.settings?.tagline ?? 'Learn • Play • Grow',
       owner_name: data.settings?.owner_name ?? '',
@@ -566,8 +609,6 @@ export default function AdminPortalPage() {
       website: data.settings?.website ?? '',
       address: data.settings?.address ?? '',
       academic_year: data.settings?.academic_year ?? '2026-27',
-      school_timings: data.settings?.school_timings ?? '08:30 AM – 01:30 PM',
-      gst_registration_no: data.settings?.gst_registration_no ?? '',
     };
     setAcademyForm(hydrated);
     setSavedAcademyForm(hydrated);
@@ -1138,7 +1179,6 @@ export default function AdminPortalPage() {
     },
     { id: 'room', label: 'New Class', icon: 'meeting_room', onClick: () => setModal('room') },
     { id: 'admit', label: 'New Inquiry', icon: 'person_add', onClick: () => setModal('inquiry') },
-    { id: 'charge', label: 'Add Charge', icon: 'receipt_long', onClick: () => setModal('charge') },
     { id: 'staff', label: 'Add Staff', icon: 'badge', onClick: () => setModal('staff') },
     { id: 'announce', label: 'Messaging', icon: 'chat_bubble_outline', onClick: () => setTab('broadcast') },
   ];
@@ -3879,220 +3919,415 @@ export default function AdminPortalPage() {
         </div>
       )}
 
-      {tab === 'calendar' && (
-        <div className="space-y-4">
-          <div>
-            <h1 className="google-sans-flex text-2xl font-normal">Common School Calendar</h1>
-            <p className="mt-1 text-xs text-gemini-muted">
-              Shared school calendar visible across Admin, Teachers, and Parents. Add, edit, or remove events.
-            </p>
-          </div>
-          <form
-            onSubmit={async (e) => {
-              e.preventDefault();
-              if (!newEventTitle.trim()) return;
-              try {
-                await apiFetch('/admin/calendar', {
-                  method: 'POST',
-                  roleOverride: 'BRANCH_ADMIN',
-                  body: JSON.stringify({
-                    event_date: newEventDate,
-                    title: newEventTitle.trim(),
-                    category: newEventCategory,
-                  }),
-                });
-                setNewEventTitle('');
-                await calendarQuery.refetch();
-                notify('Event added to common school calendar.');
-              } catch {
-                notify('Could not add calendar event.');
-              }
-            }}
-            className="flex flex-wrap gap-2 rounded-3xl border border-gemini-border bg-gemini-surfaceAlt p-4"
-          >
-            <input
-              required
-              type="date"
-              value={newEventDate}
-              onChange={(e) => setNewEventDate(e.target.value)}
-              className="rounded-2xl border border-gemini-border bg-gemini-elevated px-3 py-2 text-sm"
-            />
-            <input
-              required
-              type="text"
-              placeholder="Add school event or holiday..."
-              value={newEventTitle}
-              onChange={(e) => setNewEventTitle(e.target.value)}
-              className="min-w-[200px] flex-1 rounded-2xl border border-gemini-border bg-gemini-elevated px-3.5 py-2 text-sm focus:outline-none"
-            />
-            <select
-              value={newEventCategory}
-              onChange={(e) => setNewEventCategory(e.target.value)}
-              className="rounded-2xl border border-gemini-border bg-gemini-elevated px-3 py-2 text-sm focus:outline-none"
-            >
-              <option value="School Event">School Event</option>
-              <option value="Holiday">Holiday</option>
-              <option value="Family Event">Family Event</option>
-              <option value="Academic">Academic</option>
-              <option value="Compliance">Compliance</option>
-            </select>
-            <button
-              type="submit"
-              className="rounded-full bg-gemini-pill px-5 py-2 text-sm font-medium text-gemini-pillText"
-            >
-              Add Event
-            </button>
-          </form>
+      {tab === 'calendar' && (() => {
+        const { year, month } = calendarMonth;
+        const firstDay = new Date(year, month, 1);
+        const startWeekday = firstDay.getDay();
+        const daysInMonth = new Date(year, month + 1, 0).getDate();
+        const monthLabel = firstDay.toLocaleDateString('en-US', {
+          month: 'long',
+          year: 'numeric',
+        });
+        const now = new Date();
+        const todayIso = `${now.getFullYear()}-${String(now.getMonth() + 1).padStart(2, '0')}-${String(now.getDate()).padStart(2, '0')}`;
 
-          <div className="space-y-2.5">
-            {calendarEvents.map((ev) => (
-              <div key={ev.id} className="space-y-2">
-                <div className="flex flex-wrap items-center justify-between gap-3 rounded-3xl border border-gemini-border bg-gemini-surfaceAlt p-4">
-                  <div className="flex flex-wrap items-center gap-3">
-                    <span className="rounded-2xl bg-gemini-surface px-3 py-1.5 font-mono text-xs">
-                      {ev.date}
+        const pad2 = (n: number) => String(n).padStart(2, '0');
+        const toIso = (y: number, m: number, d: number) => `${y}-${pad2(m + 1)}-${pad2(d)}`;
+
+        const eventsByDate = new Map<string, typeof calendarEvents>();
+        for (const ev of calendarEvents) {
+          const list = eventsByDate.get(ev.date) ?? [];
+          list.push(ev);
+          eventsByDate.set(ev.date, list);
+        }
+
+        const categoryBadgeClass = (cat: string) => {
+          switch (cat) {
+            case 'Holiday':
+              return 'bg-red-500/15 text-red-700 dark:text-red-300';
+            case 'Family Event':
+              return 'bg-gemini-pill text-gemini-pillText';
+            case 'Academic':
+              return 'bg-emerald-500/15 text-emerald-700 dark:text-emerald-300';
+            case 'Compliance':
+              return 'bg-amber-500/15 text-amber-700 dark:text-amber-300';
+            default:
+              return 'bg-gemini-surface text-gemini-text';
+          }
+        };
+
+        const selectedEvents = eventsByDate.get(selectedCalendarDate) ?? [];
+        const selectedDateLabel = (() => {
+          const [y, m, d] = selectedCalendarDate.split('-').map(Number);
+          if (!y || !m || !d) return selectedCalendarDate;
+          return new Date(y, m - 1, d).toLocaleDateString('en-US', {
+            weekday: 'long',
+            month: 'short',
+            day: 'numeric',
+            year: 'numeric',
+          });
+        })();
+
+        const cells: Array<{ day: number | null; iso: string | null }> = [];
+        for (let i = 0; i < startWeekday; i++) cells.push({ day: null, iso: null });
+        for (let d = 1; d <= daysInMonth; d++) cells.push({ day: d, iso: toIso(year, month, d) });
+        while (cells.length % 7 !== 0) cells.push({ day: null, iso: null });
+
+        const shiftMonth = (delta: number) => {
+          const next = new Date(year, month + delta, 1);
+          setCalendarMonth({ year: next.getFullYear(), month: next.getMonth() });
+        };
+
+        return (
+        <div className="space-y-4">
+          <div className="flex flex-wrap items-center justify-between gap-3">
+            <div>
+              <h1 className="google-sans-flex text-2xl font-normal">Common School Calendar</h1>
+            </div>
+            <div className="flex items-center gap-1.5">
+              <button
+                type="button"
+                onClick={() => shiftMonth(-1)}
+                aria-label="Previous month"
+                className="flex h-9 w-9 items-center justify-center rounded-full border border-gemini-border bg-gemini-surface hover:bg-gemini-hover"
+              >
+                <Icon name="chevron_left" size={18} />
+              </button>
+              <span className="min-w-[140px] text-center text-sm font-semibold">{monthLabel}</span>
+              <button
+                type="button"
+                onClick={() => shiftMonth(1)}
+                aria-label="Next month"
+                className="flex h-9 w-9 items-center justify-center rounded-full border border-gemini-border bg-gemini-surface hover:bg-gemini-hover"
+              >
+                <Icon name="chevron_right" size={18} />
+              </button>
+              <button
+                type="button"
+                onClick={() => {
+                  setCalendarMonth({ year: now.getFullYear(), month: now.getMonth() });
+                  setSelectedCalendarDate(todayIso);
+                  setNewEventDate(todayIso);
+                }}
+                className="ml-1 rounded-full border border-gemini-border bg-gemini-surface px-3.5 py-1.5 text-xs font-medium hover:bg-gemini-hover"
+              >
+                Today
+              </button>
+            </div>
+          </div>
+
+          {/* Monthly Calendar Grid */}
+          <div className="overflow-hidden rounded-3xl border border-gemini-border bg-gemini-surfaceAlt">
+            <div className="grid grid-cols-7 border-b border-gemini-border bg-gemini-surface text-center text-[11px] font-semibold uppercase tracking-wider text-gemini-muted">
+              {['Sun', 'Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat'].map((wd) => (
+                <div key={wd} className="py-2.5">
+                  {wd}
+                </div>
+              ))}
+            </div>
+            <div className="grid grid-cols-7 divide-x divide-y divide-gemini-border">
+              {cells.map((cell, idx) => {
+                if (!cell.day || !cell.iso) {
+                  return <div key={`empty-${idx}`} className="min-h-[88px] bg-gemini-bg/40 p-2" />;
+                }
+                const dayEvents = eventsByDate.get(cell.iso) ?? [];
+                const isSelected = cell.iso === selectedCalendarDate;
+                const isToday = cell.iso === todayIso;
+                return (
+                  <button
+                    key={cell.iso}
+                    type="button"
+                    onClick={() => {
+                      setSelectedCalendarDate(cell.iso!);
+                      setNewEventDate(cell.iso!);
+                      setEditingEvent(null);
+                      setCalendarDayModalOpen(true);
+                    }}
+                    className={`flex min-h-[88px] flex-col items-start p-2 text-left transition hover:bg-gemini-hover/60 ${
+                      isSelected ? 'bg-gemini-surface ring-2 ring-inset ring-gemini-primary' : ''
+                    }`}
+                  >
+                    <span
+                      className={`inline-flex h-6 w-6 items-center justify-center rounded-full font-mono text-xs font-semibold ${
+                        isToday
+                          ? 'bg-gemini-pill text-gemini-pillText'
+                          : isSelected
+                            ? 'text-gemini-primary'
+                            : 'text-gemini-text'
+                      }`}
+                    >
+                      {cell.day}
                     </span>
-                    <div>
-                      <div className="font-medium">{ev.title}</div>
-                      {ev.description && (
-                        <div className="text-xs text-gemini-muted">{ev.description}</div>
+                    <div className="mt-1.5 w-full space-y-1">
+                      {dayEvents.slice(0, 2).map((ev) => (
+                        <div
+                          key={ev.id}
+                          className={`truncate rounded-md px-1.5 py-0.5 text-[10px] font-medium ${categoryBadgeClass(ev.category)}`}
+                        >
+                          {ev.title}
+                        </div>
+                      ))}
+                      {dayEvents.length > 2 && (
+                        <div className="px-1 text-[10px] font-medium text-gemini-muted">
+                          +{dayEvents.length - 2} more
+                        </div>
                       )}
                     </div>
+                  </button>
+                );
+              })}
+            </div>
+          </div>
+
+          {/* Centered Modal: View, Add & Edit Events for the clicked day */}
+          {calendarDayModalOpen && (
+            <div
+              className="fixed inset-0 z-50 flex items-center justify-center bg-black/40 p-4 backdrop-blur-sm"
+              onClick={() => {
+                setCalendarDayModalOpen(false);
+                setEditingEvent(null);
+              }}
+            >
+              <div
+                className="max-h-[90vh] w-full max-w-2xl space-y-4 overflow-y-auto rounded-4xl border border-gemini-border bg-gemini-elevated p-6 shadow-xl"
+                onClick={(e) => e.stopPropagation()}
+              >
+                <div className="flex items-start justify-between gap-3">
+                  <div>
+                    <h3 className="google-sans-flex text-lg font-medium text-gemini-text">{selectedDateLabel}</h3>
+                    <p className="mt-0.5 text-xs text-gemini-muted">
+                      {selectedEvents.length} {selectedEvents.length === 1 ? 'event' : 'events'} on this day
+                    </p>
                   </div>
-                  <div className="flex items-center gap-2">
-                    <span className="rounded-full bg-gemini-pill px-3 py-0.5 text-xs text-gemini-pillText">
-                      {ev.category}
-                    </span>
-                    <button
-                      type="button"
-                      onClick={() =>
-                        setEditingEvent(
-                          editingEvent?.id === ev.id
-                            ? null
-                            : {
-                                id: ev.id,
-                                date: ev.date,
-                                title: ev.title,
-                                category: ev.category,
-                                description: ev.description ?? '',
-                              },
-                        )
-                      }
-                      title="Edit event"
-                      aria-label={`Edit ${ev.title}`}
-                      className="flex h-8 w-8 items-center justify-center rounded-full bg-gemini-surface text-gemini-muted hover:bg-gemini-hover hover:text-gemini-text"
-                    >
-                      <Icon name="edit" size={15} />
-                    </button>
-                    <button
-                      type="button"
-                      onClick={async () => {
-                        try {
-                          await apiFetch(`/admin/calendar/${ev.id}`, {
-                            method: 'DELETE',
-                            roleOverride: 'BRANCH_ADMIN',
-                          });
-                          await calendarQuery.refetch();
-                          notify('Event removed.');
-                        } catch {
-                          notify('Could not delete event.');
-                        }
-                      }}
-                      title="Delete event"
-                      aria-label={`Delete ${ev.title}`}
-                      className="flex h-8 w-8 items-center justify-center rounded-full bg-gemini-surface text-allergy hover:bg-gemini-hover"
-                    >
-                      <Icon name="delete" size={15} />
-                    </button>
-                  </div>
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setCalendarDayModalOpen(false);
+                      setEditingEvent(null);
+                    }}
+                    aria-label="Close day modal"
+                    className="flex h-9 w-9 items-center justify-center rounded-full bg-gemini-surface hover:bg-gemini-hover"
+                  >
+                    <Icon name="close" size={18} />
+                  </button>
                 </div>
 
-                {editingEvent?.id === ev.id && (
-                  <form
-                    onSubmit={async (e) => {
-                      e.preventDefault();
-                      try {
-                        await apiFetch(`/admin/calendar/${ev.id}`, {
-                          method: 'PATCH',
-                          roleOverride: 'BRANCH_ADMIN',
-                          body: JSON.stringify({
-                            event_date: editingEvent.date,
-                            title: editingEvent.title.trim(),
-                            category: editingEvent.category,
-                            description: editingEvent.description.trim(),
-                          }),
-                        });
-                        setEditingEvent(null);
-                        await calendarQuery.refetch();
-                        notify('Event updated.');
-                      } catch {
-                        notify('Could not update event.');
-                      }
+                <form
+                  onSubmit={async (e) => {
+                    e.preventDefault();
+                    if (!newEventTitle.trim()) return;
+                    try {
+                      await apiFetch('/admin/calendar', {
+                        method: 'POST',
+                        roleOverride: 'BRANCH_ADMIN',
+                        body: JSON.stringify({
+                          event_date: newEventDate,
+                          title: newEventTitle.trim(),
+                          category: newEventCategory,
+                        }),
+                      });
+                      setNewEventTitle('');
+                      setSelectedCalendarDate(newEventDate);
+                      await calendarQuery.refetch();
+                      notify('Event added to common school calendar.');
+                    } catch {
+                      notify('Could not add calendar event.');
+                    }
+                  }}
+                  className="flex flex-wrap gap-2"
+                >
+                  <input
+                    required
+                    type="date"
+                    value={newEventDate}
+                    onChange={(e) => {
+                      setNewEventDate(e.target.value);
+                      if (e.target.value) setSelectedCalendarDate(e.target.value);
                     }}
-                    className="space-y-2.5 rounded-3xl border border-gemini-primary/40 bg-gemini-surface p-4 text-xs"
+                    className="rounded-2xl border border-gemini-border bg-gemini-surfaceAlt px-3 py-2 text-sm"
+                  />
+                  <input
+                    required
+                    type="text"
+                    placeholder={`Add event or holiday on ${selectedCalendarDate}...`}
+                    value={newEventTitle}
+                    onChange={(e) => setNewEventTitle(e.target.value)}
+                    className="min-w-[200px] flex-1 rounded-2xl border border-gemini-border bg-gemini-surfaceAlt px-3.5 py-2 text-sm focus:outline-none"
+                  />
+                  <select
+                    value={newEventCategory}
+                    onChange={(e) => setNewEventCategory(e.target.value)}
+                    className="rounded-2xl border border-gemini-border bg-gemini-surfaceAlt px-3 py-2 text-sm focus:outline-none"
                   >
-                    <div className="grid gap-2 sm:grid-cols-12">
-                      <input
-                        required
-                        type="date"
-                        value={editingEvent.date}
-                        onChange={(e) => setEditingEvent({ ...editingEvent, date: e.target.value })}
-                        className="rounded-xl border border-gemini-border bg-gemini-elevated px-3 py-2 text-xs sm:col-span-3"
-                      />
-                      <input
-                        required
-                        type="text"
-                        placeholder="Event Title"
-                        value={editingEvent.title}
-                        onChange={(e) => setEditingEvent({ ...editingEvent, title: e.target.value })}
-                        className="rounded-xl border border-gemini-border bg-gemini-elevated px-3 py-2 text-xs focus:outline-none sm:col-span-6"
-                      />
-                      <select
-                        value={editingEvent.category}
-                        onChange={(e) => setEditingEvent({ ...editingEvent, category: e.target.value })}
-                        className="rounded-xl border border-gemini-border bg-gemini-elevated px-2.5 py-2 text-xs focus:outline-none sm:col-span-3"
-                      >
-                        <option value="School Event">School Event</option>
-                        <option value="Holiday">Holiday</option>
-                        <option value="Family Event">Family Event</option>
-                        <option value="Academic">Academic</option>
-                        <option value="Compliance">Compliance</option>
-                      </select>
-                    </div>
-                    <input
-                      type="text"
-                      placeholder="Optional note or description..."
-                      value={editingEvent.description}
-                      onChange={(e) => setEditingEvent({ ...editingEvent, description: e.target.value })}
-                      className="w-full rounded-xl border border-gemini-border bg-gemini-elevated px-3 py-2 text-xs focus:outline-none"
-                    />
-                    <div className="flex justify-end gap-2">
-                      <button
-                        type="button"
-                        onClick={() => setEditingEvent(null)}
-                        className="rounded-full bg-gemini-elevated px-3.5 py-1.5 font-medium hover:bg-gemini-hover"
-                      >
-                        Cancel
-                      </button>
-                      <button
-                        type="submit"
-                        className="rounded-full bg-gemini-pill px-4 py-1.5 font-medium text-gemini-pillText"
-                      >
-                        Save Event
-                      </button>
-                    </div>
-                  </form>
+                    <option value="School Event">School Event</option>
+                    <option value="Holiday">Holiday</option>
+                    <option value="Family Event">Family Event</option>
+                    <option value="Academic">Academic</option>
+                    <option value="Compliance">Compliance</option>
+                  </select>
+                  <button
+                    type="submit"
+                    className="rounded-full bg-gemini-pill px-5 py-2 text-sm font-medium text-gemini-pillText"
+                  >
+                    Add Event
+                  </button>
+                </form>
+
+                {selectedEvents.length === 0 ? (
+                  <div className="rounded-2xl border border-dashed border-gemini-border bg-gemini-surfaceAlt/60 px-4 py-5 text-center text-xs text-gemini-muted">
+                    No events scheduled for {selectedDateLabel}. Use the form above to add one.
+                  </div>
+                ) : (
+                  <div className="space-y-2">
+                    {selectedEvents.map((ev) => (
+                      <div key={ev.id} className="space-y-2">
+                        <div className="flex flex-wrap items-center justify-between gap-3 rounded-2xl border border-gemini-border bg-gemini-surfaceAlt p-3.5">
+                          <div className="flex flex-wrap items-center gap-3">
+                            <span className="rounded-xl bg-gemini-surface px-2.5 py-1 font-mono text-xs">
+                              {ev.date}
+                            </span>
+                            <div>
+                              <div className="font-medium">{ev.title}</div>
+                              {ev.description && (
+                                <div className="text-xs text-gemini-muted">{ev.description}</div>
+                              )}
+                            </div>
+                          </div>
+                          <div className="flex items-center gap-2">
+                            <span className={`rounded-full px-3 py-0.5 text-xs ${categoryBadgeClass(ev.category)}`}>
+                              {ev.category}
+                            </span>
+                            <button
+                              type="button"
+                              onClick={() =>
+                                setEditingEvent(
+                                  editingEvent?.id === ev.id
+                                    ? null
+                                    : {
+                                        id: ev.id,
+                                        date: ev.date,
+                                        title: ev.title,
+                                        category: ev.category,
+                                        description: ev.description ?? '',
+                                      },
+                                )
+                              }
+                              title="Edit event"
+                              aria-label={`Edit ${ev.title}`}
+                              className="flex h-8 w-8 items-center justify-center rounded-full bg-gemini-surface text-gemini-muted hover:bg-gemini-hover hover:text-gemini-text"
+                            >
+                              <Icon name="edit" size={15} />
+                            </button>
+                            <button
+                              type="button"
+                              onClick={async () => {
+                                try {
+                                  await apiFetch(`/admin/calendar/${ev.id}`, {
+                                    method: 'DELETE',
+                                    roleOverride: 'BRANCH_ADMIN',
+                                  });
+                                  await calendarQuery.refetch();
+                                  notify('Event removed.');
+                                } catch {
+                                  notify('Could not delete event.');
+                                }
+                              }}
+                              title="Delete event"
+                              aria-label={`Delete ${ev.title}`}
+                              className="flex h-8 w-8 items-center justify-center rounded-full bg-gemini-surface text-allergy hover:bg-gemini-hover"
+                            >
+                              <Icon name="delete" size={15} />
+                            </button>
+                          </div>
+                        </div>
+
+                        {editingEvent?.id === ev.id && (
+                          <form
+                            onSubmit={async (e) => {
+                              e.preventDefault();
+                              try {
+                                await apiFetch(`/admin/calendar/${ev.id}`, {
+                                  method: 'PATCH',
+                                  roleOverride: 'BRANCH_ADMIN',
+                                  body: JSON.stringify({
+                                    event_date: editingEvent.date,
+                                    title: editingEvent.title.trim(),
+                                    category: editingEvent.category,
+                                    description: editingEvent.description.trim(),
+                                  }),
+                                });
+                                setSelectedCalendarDate(editingEvent.date);
+                                setEditingEvent(null);
+                                await calendarQuery.refetch();
+                                notify('Event updated.');
+                              } catch {
+                                notify('Could not update event.');
+                              }
+                            }}
+                            className="space-y-2.5 rounded-2xl border border-gemini-primary/40 bg-gemini-surface p-4 text-xs"
+                          >
+                            <div className="grid gap-2 sm:grid-cols-12">
+                              <input
+                                required
+                                type="date"
+                                value={editingEvent.date}
+                                onChange={(e) => setEditingEvent({ ...editingEvent, date: e.target.value })}
+                                className="rounded-xl border border-gemini-border bg-gemini-elevated px-3 py-2 text-xs sm:col-span-3"
+                              />
+                              <input
+                                required
+                                type="text"
+                                placeholder="Event Title"
+                                value={editingEvent.title}
+                                onChange={(e) => setEditingEvent({ ...editingEvent, title: e.target.value })}
+                                className="rounded-xl border border-gemini-border bg-gemini-elevated px-3 py-2 text-xs focus:outline-none sm:col-span-6"
+                              />
+                              <select
+                                value={editingEvent.category}
+                                onChange={(e) => setEditingEvent({ ...editingEvent, category: e.target.value })}
+                                className="rounded-xl border border-gemini-border bg-gemini-elevated px-2.5 py-2 text-xs focus:outline-none sm:col-span-3"
+                              >
+                                <option value="School Event">School Event</option>
+                                <option value="Holiday">Holiday</option>
+                                <option value="Family Event">Family Event</option>
+                                <option value="Academic">Academic</option>
+                                <option value="Compliance">Compliance</option>
+                              </select>
+                            </div>
+                            <input
+                              type="text"
+                              placeholder="Optional note or description..."
+                              value={editingEvent.description}
+                              onChange={(e) => setEditingEvent({ ...editingEvent, description: e.target.value })}
+                              className="w-full rounded-xl border border-gemini-border bg-gemini-elevated px-3 py-2 text-xs focus:outline-none"
+                            />
+                            <div className="flex justify-end gap-2">
+                              <button
+                                type="button"
+                                onClick={() => setEditingEvent(null)}
+                                className="rounded-full bg-gemini-elevated px-3.5 py-1.5 font-medium hover:bg-gemini-hover"
+                              >
+                                Cancel
+                              </button>
+                              <button
+                                type="submit"
+                                className="rounded-full bg-gemini-pill px-4 py-1.5 font-medium text-gemini-pillText"
+                              >
+                                Save Event
+                              </button>
+                            </div>
+                          </form>
+                        )}
+                      </div>
+                    ))}
+                  </div>
                 )}
               </div>
-            ))}
-            {calendarEvents.length === 0 && (
-              <div className="rounded-3xl border border-gemini-border bg-gemini-surfaceAlt p-6 text-center text-sm text-gemini-muted">
-                No calendar events yet. Add your first school event or holiday above.
-              </div>
-            )}
-          </div>
+            </div>
+          )}
         </div>
-      )}
+        );
+      })()}
 
       {tab === 'schedules' && (
         <div className="space-y-4">
@@ -4444,59 +4679,182 @@ export default function AdminPortalPage() {
                   className="w-full rounded-2xl border border-gemini-border bg-gemini-surfaceAlt px-3.5 py-2 font-mono text-sm focus:border-gemini-primary focus:outline-none"
                 />
               </div>
-              <div>
-                <label className="mb-1 block text-xs font-medium text-gemini-muted">School Timings</label>
-                <input
-                  value={academyForm.school_timings}
-                  onChange={(e) => setAcademyForm({ ...academyForm, school_timings: e.target.value })}
-                  placeholder="08:30 AM – 01:30 PM"
-                  className="w-full rounded-2xl border border-gemini-border bg-gemini-surfaceAlt px-3.5 py-2 text-sm focus:border-gemini-primary focus:outline-none"
-                />
-              </div>
-              <div>
-                <label className="mb-1 block text-xs font-medium text-gemini-muted">GST / Registration No.</label>
-                <input
-                  value={academyForm.gst_registration_no}
-                  onChange={(e) => setAcademyForm({ ...academyForm, gst_registration_no: e.target.value })}
-                  placeholder="29ABCDE1234F1Z5"
-                  className="w-full rounded-2xl border border-gemini-border bg-gemini-surfaceAlt px-3.5 py-2 font-mono text-sm focus:border-gemini-primary focus:outline-none"
-                />
-              </div>
-              <div>
-                <label className="mb-1 block text-xs font-medium text-gemini-muted">Currency</label>
-                <select
-                  value={academyForm.currency}
-                  onChange={(e) => setAcademyForm({ ...academyForm, currency: e.target.value })}
-                  className="w-full rounded-2xl border border-gemini-border bg-gemini-surfaceAlt px-3.5 py-2 text-sm focus:border-gemini-primary focus:outline-none"
-                >
-                  <option value="INR">INR (₹)</option>
-                  <option value="USD">USD ($)</option>
-                </select>
-              </div>
-              <div>
-                <label className="mb-1 block text-xs font-medium text-gemini-muted">Timezone</label>
-                <input
-                  value={academyForm.timezone}
-                  onChange={(e) => setAcademyForm({ ...academyForm, timezone: e.target.value })}
-                  className="w-full rounded-2xl border border-gemini-border bg-gemini-surfaceAlt px-3.5 py-2 font-mono text-sm focus:border-gemini-primary focus:outline-none"
-                />
-              </div>
             </div>
           </div>
         </form>
       )}
 
-      {tab === 'expenses' && (
+      {tab === 'expenses' && (() => {
+        const now = new Date();
+        const pad2 = (n: number) => String(n).padStart(2, '0');
+        const activeMonthKey = expenseMonth
+          ? `${expenseMonth.year}-${pad2(expenseMonth.month + 1)}`
+          : null;
+        const activeMonthLabel = expenseMonth
+          ? new Date(expenseMonth.year, expenseMonth.month, 1).toLocaleDateString('en-US', {
+              month: 'long',
+              year: 'numeric',
+            })
+          : 'All Months';
+
+        const shiftExpenseMonth = (delta: number) => {
+          const base = expenseMonth ?? { year: now.getFullYear(), month: now.getMonth() };
+          const next = new Date(base.year, base.month + delta, 1);
+          setExpenseMonth({ year: next.getFullYear(), month: next.getMonth() });
+          setExpenseFromDate('');
+          setExpenseToDate('');
+        };
+
+        const hasDateRange = Boolean(expenseFromDate || expenseToDate);
+        const filteredExpenses = expenses.filter((ex) => {
+          if (hasDateRange) {
+            if (expenseFromDate && ex.date < expenseFromDate) return false;
+            if (expenseToDate && ex.date > expenseToDate) return false;
+            return true;
+          }
+          if (activeMonthKey && !ex.date.startsWith(activeMonthKey)) return false;
+          return true;
+        });
+        const filteredTotal = filteredExpenses.reduce((sum, ex) => sum + ex.amount, 0);
+
+        return (
         <div className="space-y-4">
-          <h1 className="google-sans-flex text-2xl font-normal">Expenses</h1>
-          <div className="flex flex-wrap gap-2 rounded-3xl border border-gemini-border bg-gemini-surfaceAlt p-4">
+          <div className="flex flex-wrap items-center justify-between gap-3">
+            <div>
+              <h1 className="google-sans-flex text-2xl font-normal">Expenses</h1>
+              <p className="mt-0.5 text-xs text-gemini-muted">
+                {filteredExpenses.length} {filteredExpenses.length === 1 ? 'expense' : 'expenses'} · Total ₹
+                {filteredTotal.toLocaleString('en-IN')}
+              </p>
+            </div>
+            <div className="flex flex-wrap items-center gap-1.5">
+              <button
+                type="button"
+                onClick={() => shiftExpenseMonth(-1)}
+                aria-label="Previous month"
+                className="flex h-9 w-9 items-center justify-center rounded-full border border-gemini-border bg-gemini-surface hover:bg-gemini-hover"
+              >
+                <Icon name="chevron_left" size={18} />
+              </button>
+              <span className="min-w-[140px] text-center text-sm font-semibold">
+                {hasDateRange ? 'Custom Range' : activeMonthLabel}
+              </span>
+              <button
+                type="button"
+                onClick={() => shiftExpenseMonth(1)}
+                aria-label="Next month"
+                className="flex h-9 w-9 items-center justify-center rounded-full border border-gemini-border bg-gemini-surface hover:bg-gemini-hover"
+              >
+                <Icon name="chevron_right" size={18} />
+              </button>
+              <button
+                type="button"
+                onClick={() => {
+                  setExpenseMonth({ year: now.getFullYear(), month: now.getMonth() });
+                  setExpenseFromDate('');
+                  setExpenseToDate('');
+                }}
+                className={`ml-1 rounded-full border px-3.5 py-1.5 text-xs font-medium ${
+                  !hasDateRange &&
+                  expenseMonth?.year === now.getFullYear() &&
+                  expenseMonth?.month === now.getMonth()
+                    ? 'border-gemini-primary bg-gemini-pill text-gemini-pillText'
+                    : 'border-gemini-border bg-gemini-surface hover:bg-gemini-hover'
+                }`}
+              >
+                This Month
+              </button>
+              <button
+                type="button"
+                onClick={() => {
+                  setExpenseMonth(null);
+                  setExpenseFromDate('');
+                  setExpenseToDate('');
+                }}
+                className={`rounded-full border px-3.5 py-1.5 text-xs font-medium ${
+                  !hasDateRange && expenseMonth === null
+                    ? 'border-gemini-primary bg-gemini-pill text-gemini-pillText'
+                    : 'border-gemini-border bg-gemini-surface hover:bg-gemini-hover'
+                }`}
+              >
+                All
+              </button>
+            </div>
+          </div>
+
+          {/* Date Range Filter (From - To) */}
+          <div className="flex flex-wrap items-center gap-3 rounded-3xl border border-gemini-border bg-gemini-surfaceAlt px-4 py-3">
+            <div className="flex items-center gap-2 text-xs text-gemini-muted">
+              <Icon name="date_range" size={16} />
+              <span className="font-medium text-gemini-text">Filter by date:</span>
+            </div>
+            <label className="flex items-center gap-2 text-xs text-gemini-muted">
+              <span>From</span>
+              <input
+                type="date"
+                value={expenseFromDate}
+                onChange={(e) => {
+                  setExpenseFromDate(e.target.value);
+                  if (e.target.value) setExpenseMonth(null);
+                }}
+                className="rounded-2xl border border-gemini-border bg-gemini-elevated px-3 py-1.5 text-xs text-gemini-text"
+              />
+            </label>
+            <label className="flex items-center gap-2 text-xs text-gemini-muted">
+              <span>To</span>
+              <input
+                type="date"
+                value={expenseToDate}
+                onChange={(e) => {
+                  setExpenseToDate(e.target.value);
+                  if (e.target.value) setExpenseMonth(null);
+                }}
+                className="rounded-2xl border border-gemini-border bg-gemini-elevated px-3 py-1.5 text-xs text-gemini-text"
+              />
+            </label>
+            {hasDateRange && (
+              <button
+                type="button"
+                onClick={() => {
+                  setExpenseFromDate('');
+                  setExpenseToDate('');
+                  setExpenseMonth({ year: now.getFullYear(), month: now.getMonth() });
+                }}
+                className="rounded-full border border-gemini-border bg-gemini-surface px-3 py-1.5 text-xs font-medium hover:bg-gemini-hover"
+              >
+                Clear
+              </button>
+            )}
+          </div>
+
+          {/* Log Expense Form */}
+          <div className="flex flex-wrap items-center gap-2 rounded-3xl border border-gemini-border bg-gemini-surfaceAlt p-4">
             <input
-              type="text"
-              placeholder="Expense description..."
-              value={newExpenseTitle}
-              onChange={(e) => setNewExpenseTitle(e.target.value)}
-              className="min-w-[200px] flex-1 rounded-2xl border border-gemini-border bg-gemini-elevated px-3.5 py-2 text-sm"
+              type="date"
+              value={newExpenseDate}
+              onChange={(e) => setNewExpenseDate(e.target.value)}
+              className="rounded-2xl border border-gemini-border bg-gemini-elevated px-3 py-2 text-sm"
             />
+            <div className="relative min-w-[220px] flex-1">
+              <input
+                type="text"
+                placeholder="Expense description..."
+                value={newExpenseTitle}
+                onChange={(e) => {
+                  const val = e.target.value;
+                  const words = val.trim() ? val.trim().split(/\s+/) : [];
+                  if (words.length > 100) {
+                    setNewExpenseTitle(words.slice(0, 100).join(' '));
+                  } else {
+                    setNewExpenseTitle(val);
+                  }
+                }}
+                className="w-full rounded-2xl border border-gemini-border bg-gemini-elevated py-2 pl-3.5 pr-24 text-sm"
+              />
+              <span className="pointer-events-none absolute right-3 top-1/2 -translate-y-1/2 font-mono text-[11px] text-gemini-muted">
+                {(newExpenseTitle.trim() ? newExpenseTitle.trim().split(/\s+/).length : 0)}/100 words
+              </span>
+            </div>
             <input
               type="number"
               placeholder="Amount (INR)"
@@ -4508,13 +4866,15 @@ export default function AdminPortalPage() {
               type="button"
               onClick={() => {
                 if (!newExpenseTitle.trim() || !newExpenseAmount) return;
+                const entryDate = newExpenseDate || new Date().toISOString().slice(0, 10);
+                const clampedTitle = newExpenseTitle.trim().split(/\s+/).slice(0, 100).join(' ');
                 setExpenses((prev) => [
                   {
                     id: `exp-${Date.now()}`,
-                    title: newExpenseTitle.trim(),
+                    title: clampedTitle,
                     category: 'Operations',
                     amount: Number(newExpenseAmount),
-                    date: new Date().toISOString().slice(0, 10),
+                    date: entryDate,
                   },
                   ...prev,
                 ]);
@@ -4527,24 +4887,203 @@ export default function AdminPortalPage() {
               Log Expense
             </button>
           </div>
+
           <div className="space-y-2.5">
-            {expenses.map((ex) => (
-              <div
-                key={ex.id}
-                className="flex flex-wrap items-center justify-between gap-2 rounded-3xl border border-gemini-border bg-gemini-surfaceAlt p-4"
-              >
-                <div>
-                  <div className="font-medium">{ex.title}</div>
-                  <div className="text-xs text-gemini-muted">
-                    {ex.category} · {ex.date}
+            {filteredExpenses.length === 0 ? (
+              <div className="rounded-3xl border border-dashed border-gemini-border bg-gemini-surfaceAlt/50 p-6 text-center text-sm text-gemini-muted">
+                No expenses found for the selected filter.
+              </div>
+            ) : (
+              filteredExpenses.map((ex) => (
+                <div
+                  key={ex.id}
+                  className="flex flex-wrap items-center justify-between gap-3 rounded-3xl border border-gemini-border bg-gemini-surfaceAlt p-4"
+                >
+                  <div className="min-w-0 flex-1">
+                    <div className="break-words font-medium">{ex.title}</div>
+                    <div className="text-xs text-gemini-muted">
+                      {ex.category} · {ex.date}
+                    </div>
+                  </div>
+                  <div className="flex items-center gap-2">
+                    <div className="font-mono text-sm font-medium">₹{ex.amount.toLocaleString('en-IN')}</div>
+                    <div className="relative" data-expense-menu>
+                      <button
+                        type="button"
+                        onClick={() =>
+                          setOpenExpenseMenuId((cur) => (cur === ex.id ? null : ex.id))
+                        }
+                        aria-label={`Options for ${ex.title}`}
+                        className="flex h-8 w-8 items-center justify-center rounded-full text-gemini-muted hover:bg-gemini-hover hover:text-gemini-text"
+                      >
+                        <Icon name="more_vert" size={18} />
+                      </button>
+                      {openExpenseMenuId === ex.id && (
+                        <div className="absolute right-0 z-20 mt-1 w-36 rounded-2xl border border-gemini-border bg-gemini-elevated p-1.5 shadow-lg">
+                          <button
+                            type="button"
+                            onClick={() => {
+                              setOpenExpenseMenuId(null);
+                              setEditingExpense({
+                                id: ex.id,
+                                title: ex.title,
+                                category: ex.category,
+                                amount: String(ex.amount),
+                                date: ex.date,
+                              });
+                            }}
+                            className="flex w-full items-center gap-2 rounded-xl px-3 py-2 text-left text-xs hover:bg-gemini-hover"
+                          >
+                            <Icon name="edit" size={15} />
+                            <span>Edit</span>
+                          </button>
+                          <button
+                            type="button"
+                            onClick={() => {
+                              setOpenExpenseMenuId(null);
+                              setExpenses((prev) => prev.filter((item) => item.id !== ex.id));
+                              notify('Expense deleted.');
+                            }}
+                            className="flex w-full items-center gap-2 rounded-xl px-3 py-2 text-left text-xs text-allergy hover:bg-gemini-hover"
+                          >
+                            <Icon name="delete" size={15} />
+                            <span>Delete</span>
+                          </button>
+                        </div>
+                      )}
+                    </div>
                   </div>
                 </div>
-                <div className="font-mono text-sm font-medium">₹{ex.amount.toLocaleString('en-IN')}</div>
-              </div>
-            ))}
+              ))
+            )}
           </div>
+
+          {/* Centered Modal: Edit Expense */}
+          {editingExpense && (
+            <div
+              className="fixed inset-0 z-50 flex items-center justify-center bg-black/40 p-4 backdrop-blur-sm"
+              onClick={() => setEditingExpense(null)}
+            >
+              <form
+                onSubmit={(e) => {
+                  e.preventDefault();
+                  if (!editingExpense.title.trim() || !editingExpense.amount) return;
+                  const clampedTitle = editingExpense.title.trim().split(/\s+/).slice(0, 100).join(' ');
+                  setExpenses((prev) =>
+                    prev.map((item) =>
+                      item.id === editingExpense.id
+                        ? {
+                            ...item,
+                            title: clampedTitle,
+                            category: editingExpense.category.trim() || 'Operations',
+                            amount: Number(editingExpense.amount),
+                            date: editingExpense.date || item.date,
+                          }
+                        : item,
+                    ),
+                  );
+                  setEditingExpense(null);
+                  notify('Expense updated.');
+                }}
+                onClick={(e) => e.stopPropagation()}
+                className="max-h-[90vh] w-full max-w-md space-y-4 overflow-y-auto rounded-4xl border border-gemini-border bg-gemini-elevated p-6 shadow-xl"
+              >
+                <div className="flex items-center justify-between">
+                  <h3 className="google-sans-flex text-lg font-medium">Edit Expense</h3>
+                  <button
+                    type="button"
+                    onClick={() => setEditingExpense(null)}
+                    aria-label="Close edit expense modal"
+                    className="flex h-9 w-9 items-center justify-center rounded-full bg-gemini-surface hover:bg-gemini-hover"
+                  >
+                    <Icon name="close" size={18} />
+                  </button>
+                </div>
+
+                <div className="space-y-3">
+                  <div>
+                    <div className="mb-1 flex items-center justify-between text-xs text-gemini-muted">
+                      <span>Description</span>
+                      <span className="font-mono">
+                        {(editingExpense.title.trim() ? editingExpense.title.trim().split(/\s+/).length : 0)}/100 words
+                      </span>
+                    </div>
+                    <textarea
+                      required
+                      rows={3}
+                      placeholder="Expense description..."
+                      value={editingExpense.title}
+                      onChange={(e) => {
+                        const val = e.target.value;
+                        const words = val.trim() ? val.trim().split(/\s+/) : [];
+                        setEditingExpense({
+                          ...editingExpense,
+                          title: words.length > 100 ? words.slice(0, 100).join(' ') : val,
+                        });
+                      }}
+                      className="w-full rounded-2xl border border-gemini-border bg-gemini-surfaceAlt px-3.5 py-2.5 text-sm focus:outline-none"
+                    />
+                  </div>
+                  <div className="grid grid-cols-2 gap-2.5">
+                    <label className="space-y-1 text-xs text-gemini-muted">
+                      <span>Amount (INR)</span>
+                      <input
+                        required
+                        type="number"
+                        value={editingExpense.amount}
+                        onChange={(e) => setEditingExpense({ ...editingExpense, amount: e.target.value })}
+                        className="w-full rounded-2xl border border-gemini-border bg-gemini-surfaceAlt px-3.5 py-2 text-sm text-gemini-text focus:outline-none"
+                      />
+                    </label>
+                    <label className="space-y-1 text-xs text-gemini-muted">
+                      <span>Date</span>
+                      <input
+                        required
+                        type="date"
+                        value={editingExpense.date}
+                        onChange={(e) => setEditingExpense({ ...editingExpense, date: e.target.value })}
+                        className="w-full rounded-2xl border border-gemini-border bg-gemini-surfaceAlt px-3 py-2 text-sm text-gemini-text focus:outline-none"
+                      />
+                    </label>
+                  </div>
+                  <label className="block space-y-1 text-xs text-gemini-muted">
+                    <span>Category</span>
+                    <select
+                      value={editingExpense.category}
+                      onChange={(e) => setEditingExpense({ ...editingExpense, category: e.target.value })}
+                      className="w-full rounded-2xl border border-gemini-border bg-gemini-surfaceAlt px-3.5 py-2 text-sm text-gemini-text focus:outline-none"
+                    >
+                      <option value="Operations">Operations</option>
+                      <option value="Nutrition">Nutrition</option>
+                      <option value="Classroom">Classroom</option>
+                      <option value="Maintenance">Maintenance</option>
+                      <option value="Utilities">Utilities</option>
+                      <option value="Other">Other</option>
+                    </select>
+                  </label>
+                </div>
+
+                <div className="flex justify-end gap-2 pt-1">
+                  <button
+                    type="button"
+                    onClick={() => setEditingExpense(null)}
+                    className="rounded-full bg-gemini-surface px-4 py-2 text-sm font-medium hover:bg-gemini-hover"
+                  >
+                    Cancel
+                  </button>
+                  <button
+                    type="submit"
+                    className="rounded-full bg-gemini-pill px-5 py-2 text-sm font-medium text-gemini-pillText"
+                  >
+                    Save Changes
+                  </button>
+                </div>
+              </form>
+            </div>
+          )}
         </div>
-      )}
+        );
+      })()}
 
       {tab === 'learning' && (
         <div className="space-y-4">

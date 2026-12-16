@@ -206,24 +206,6 @@ export class SuperAdminService {
         },
       });
 
-      await tx.auditLog.create({
-        data: {
-          organizationId: org.id,
-          branchId: branch.id,
-          actorId: ctx.userId,
-          actorRole: ctx.role,
-          entityType: 'organization',
-          entityId: org.id,
-          action: 'PLAY_SCHOOL_ONBOARDED',
-          afterState: {
-            school_name: org.name,
-            branch_name: branch.name,
-            room_count: createdRooms.length,
-            admin_email: adminUser.email,
-          },
-        },
-      });
-
       return {
         organization: org,
         branch,
@@ -271,19 +253,6 @@ export class SuperAdminService {
       await tx.$executeRaw`SELECT set_config('app.branch_id', ${branch.id}, true)`;
       await tx.$executeRaw`SELECT set_config('app.role', 'HQ_SUPER_ADMIN', true)`;
       await tx.$executeRaw`SELECT set_config('app.user_id', ${ctx.userId}, true)`;
-
-      await tx.auditLog.create({
-        data: {
-          organizationId: org.id,
-          branchId: branch.id,
-          actorId: ctx.userId,
-          actorRole: ctx.role,
-          entityType: 'branch',
-          entityId: branch.id,
-          action: 'BRANCH_CREATED',
-          afterState: { name: branch.name },
-        },
-      });
 
       return branch;
     });
@@ -366,14 +335,6 @@ export class SuperAdminService {
         role: input.role,
       };
     });
-  }
-
-  async listAuditLogs() {
-    const logs = await this.prisma.auditLog.findMany({
-      orderBy: { createdAt: 'desc' },
-      take: 50,
-    });
-    return { logs };
   }
 
   async getSchoolData(ctx: TenantContext, orgId?: string) {
@@ -546,19 +507,6 @@ export class SuperAdminService {
       3600,
     );
 
-    await this.prisma.auditLog.create({
-      data: {
-        organizationId: org.id,
-        branchId: targetBranch.id,
-        actorId: ctx.userId,
-        actorRole: ctx.role,
-        entityType: 'organization',
-        entityId: org.id,
-        action: 'SUPER_ADMIN_ENTERED_SCHOOL',
-        afterState: { org_name: org.name, branch_id: targetBranch.id },
-      },
-    });
-
     return {
       access_token: accessToken,
       org_id: org.id,
@@ -617,19 +565,6 @@ export class SuperAdminService {
     await this.prisma.user.update({
       where: { id: adminUser.id },
       data: { passwordHash: hashSecret(temporaryPassword) },
-    });
-
-    await this.prisma.auditLog.create({
-      data: {
-        organizationId: org.id,
-        branchId: adminMembership.branchId,
-        actorId: ctx.userId,
-        actorRole: ctx.role,
-        entityType: 'user',
-        entityId: adminUser.id,
-        action: 'SUPER_ADMIN_REGENERATED_ADMIN_PASSWORD',
-        afterState: { org_name: org.name, admin_email: adminUser.email },
-      },
     });
 
     return {

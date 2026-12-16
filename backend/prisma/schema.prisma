@@ -711,27 +711,6 @@ model FeedReaction {
   @@map("feed_reactions")
 }
 
-model AuditLog {
-  id             String   @id @default(uuid()) @db.Uuid
-  organizationId String   @map("organization_id") @db.Uuid
-  branchId       String?  @map("branch_id") @db.Uuid
-  actorId        String   @map("actor_id") @db.Uuid
-  actorRole      String   @map("actor_role")
-  entityType     String   @map("entity_type")
-  entityId       String   @map("entity_id") @db.Uuid
-  action         String
-  beforeState    Json?    @map("before_state")
-  afterState     Json?    @map("after_state")
-  reason         String?
-  ipAddress      String?  @map("ip_address")
-  deviceId       String?  @map("device_id")
-  prevHash       String?  @map("prev_hash")
-  createdAt      DateTime @default(now()) @map("created_at")
-
-  @@index([organizationId, branchId, createdAt])
-  @@map("audit_log")
-}
-
 model SyncReceipt {
   id             String   @id @default(uuid()) @db.Uuid
   organizationId String   @map("organization_id") @db.Uuid

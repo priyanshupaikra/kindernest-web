@@ -123,7 +123,6 @@ export function NotebookShell({
     website?: string;
     address?: string;
     academicYear?: string;
-    schoolTimings?: string;
   }>({});
   const [academyModalOpen, setAcademyModalOpen] = useState(false);
   const [isSuperAdmin, setIsSuperAdmin] = useState(false);
@@ -155,7 +154,6 @@ export function NotebookShell({
           website?: string;
           address?: string;
           academic_year?: string;
-          school_timings?: string;
         };
       }>('/me')
         .then((me) => {
@@ -184,7 +182,6 @@ export function NotebookShell({
             website: me?.feature_flags?.website,
             address: me?.feature_flags?.address,
             academicYear: me?.feature_flags?.academic_year,
-            schoolTimings: me?.feature_flags?.school_timings,
           });
         })
         .catch(() => undefined);
@@ -1052,8 +1049,8 @@ export function NotebookShell({
                 <div className="mt-0.5 text-sm font-medium">{academyInfo.ownerName || '—'}</div>
               </div>
               <div className="rounded-2xl bg-gemini-surface p-3.5">
-                <div className="text-[10px] font-medium uppercase tracking-wider text-gemini-muted">School Timings</div>
-                <div className="mt-0.5 text-sm font-medium">{academyInfo.schoolTimings || '—'}</div>
+                <div className="text-[10px] font-medium uppercase tracking-wider text-gemini-muted">Academic Year</div>
+                <div className="mt-0.5 text-sm font-medium">{academyInfo.academicYear || '—'}</div>
               </div>
               <div className="rounded-2xl bg-gemini-surface p-3.5">
                 <div className="text-[10px] font-medium uppercase tracking-wider text-gemini-muted">Official Email</div>
@@ -1063,11 +1060,7 @@ export function NotebookShell({
                 <div className="text-[10px] font-medium uppercase tracking-wider text-gemini-muted">Contact Phone</div>
                 <div className="mt-0.5 text-sm font-medium">{academyInfo.phone || '—'}</div>
               </div>
-              <div className="rounded-2xl bg-gemini-surface p-3.5">
-                <div className="text-[10px] font-medium uppercase tracking-wider text-gemini-muted">Academic Year</div>
-                <div className="mt-0.5 text-sm font-medium">{academyInfo.academicYear || '—'}</div>
-              </div>
-              <div className="rounded-2xl bg-gemini-surface p-3.5">
+              <div className="rounded-2xl bg-gemini-surface p-3.5 sm:col-span-2">
                 <div className="text-[10px] font-medium uppercase tracking-wider text-gemini-muted">Website</div>
                 <div className="mt-0.5 truncate text-sm font-medium">{academyInfo.website || '—'}</div>
               </div>

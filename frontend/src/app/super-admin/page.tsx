@@ -3,7 +3,7 @@
 import { useQuery, useQueryClient } from '@tanstack/react-query';
 import dynamic from 'next/dynamic';
 import { useRouter } from 'next/navigation';
-import React, { useState } from 'react';
+import React, { useEffect, useState } from 'react';
 import { Icon } from '../../components/Icon';
 import { NotebookShell } from '../../components/NotebookShell';
 import { apiFetch, getSession, PortalRole, setSession } from '../../lib/api';
@@ -63,7 +63,7 @@ const StaffChatInbox = dynamic(
   },
 );
 
-type SuperTab = 'overview' | 'schools' | 'messages' | 'broadcast' | 'audit' | 'profile';
+type SuperTab = 'overview' | 'schools' | 'messages' | 'broadcast' | 'profile';
 type SuperModal = null | 'onboard' | 'branch' | 'user';
 
 function generateAdminPassword(): string {
@@ -125,14 +125,6 @@ interface UserItem {
   memberships: Array<{ role: string; organization: string; branch: string }>;
 }
 
-interface AuditItem {
-  id: string;
-  action: string;
-  entityType: string;
-  actorRole: string;
-  createdAt: string;
-}
-
 export default function SuperAdminPage() {
   const queryClient = useQueryClient();
   const router = useRouter();
@@ -163,9 +155,34 @@ export default function SuperAdminPage() {
   } | null>(null);
   const [adminTitle, setAdminTitle] = useState<'Director' | 'Founder' | 'Principal'>('Director');
   const [brokenLogos, setBrokenLogos] = useState<Record<string, boolean>>({});
+  const [schoolMenuOpen, setSchoolMenuOpen] = useState(false);
+  const [schoolListMenuId, setSchoolListMenuId] = useState<string | null>(null);
   const [regenModalSchool, setRegenModalSchool] = useState<{ id: string; name: string } | null>(null);
   const [regenConfirmText, setRegenConfirmText] = useState('');
   const [regenBusy, setRegenBusy] = useState(false);
+
+  useEffect(() => {
+    if (!schoolMenuOpen && !schoolListMenuId) return;
+    const onPointerDown = (e: MouseEvent) => {
+      const target = e.target as HTMLElement | null;
+      if (target && !target.closest('[data-school-menu]')) {
+        setSchoolMenuOpen(false);
+        setSchoolListMenuId(null);
+      }
+    };
+    const onKeyDown = (e: KeyboardEvent) => {
+      if (e.key === 'Escape') {
+        setSchoolMenuOpen(false);
+        setSchoolListMenuId(null);
+      }
+    };
+    document.addEventListener('mousedown', onPointerDown);
+    document.addEventListener('keydown', onKeyDown);
+    return () => {
+      document.removeEventListener('mousedown', onPointerDown);
+      document.removeEventListener('keydown', onKeyDown);
+    };
+  }, [schoolMenuOpen, schoolListMenuId]);
 
   // 3-Step Play School Onboarding State
   const [onboardStep, setOnboardStep] = useState<1 | 2>(1);
@@ -215,13 +232,6 @@ export default function SuperAdminPage() {
     retry: false,
   });
 
-  const auditQuery = useQuery({
-    queryKey: ['super-admin-audit'],
-    queryFn: () => apiFetch<{ logs: AuditItem[] }>('/super-admin/audit', { roleOverride: 'HQ_SUPER_ADMIN' }),
-    enabled: tab === 'audit',
-    retry: false,
-  });
-
   const schoolDataQuery = useQuery({
     queryKey: ['super-admin-school-data', selectedSchoolId],
     queryFn: () =>
@@ -242,12 +252,10 @@ export default function SuperAdminPage() {
     queryClient.invalidateQueries({ queryKey: ['super-admin-overview'] });
     queryClient.invalidateQueries({ queryKey: ['super-admin-schools'] });
     queryClient.invalidateQueries({ queryKey: ['super-admin-users'] });
-    queryClient.invalidateQueries({ queryKey: ['super-admin-audit'] });
   };
 
   const schools = schoolsQuery.data?.schools ?? [];
   const users = usersQuery.data?.users ?? [];
-  const logs = auditQuery.data?.logs ?? [];
   const kpis = overviewQuery.data?.kpis ?? {
     organizations: schools.length,
     branches: 0,
@@ -366,7 +374,6 @@ export default function SuperAdminPage() {
     { id: 'schools', label: 'Play Schools', icon: 'apartment', count: schools.length },
     { id: 'messages', label: 'Messaging', icon: 'chat_bubble_outline' },
     { id: 'broadcast', label: 'Broadcast', icon: 'campaign' },
-    { id: 'audit', label: 'Activity Log', icon: 'history', count: logs.length },
     { id: 'profile', label: 'Profile', icon: 'account_circle' },
   ];
 
@@ -559,32 +566,28 @@ export default function SuperAdminPage() {
                   >
                     <Icon name="arrow_back" size={18} />
                   </button>
-                  <div className="flex h-11 w-11 shrink-0 items-center justify-center overflow-hidden rounded-full border border-gemini-border bg-gemini-surface">
-                    {activeSchool.logo_url && !brokenLogos[activeSchool.id] ? (
-                      <img
-                        src={activeSchool.logo_url}
-                        alt={activeSchool.name}
-                        onError={() =>
-                          setBrokenLogos((prev) => ({ ...prev, [activeSchool.id]: true }))
-                        }
-                        className="h-full w-full object-cover"
-                      />
-                    ) : (
-                      <Icon name="apartment" size={20} className="text-gemini-primary" />
-                    )}
-                  </div>
-                  <div>
-                    <h1 className="google-sans-flex text-2xl font-normal">{activeSchool.name}</h1>
-                    <p className="text-xs text-gemini-muted">
-                      {activeSchool.branches.reduce((acc, b) => acc + b.room_count, 0)} classes ·{' '}
-                      {activeSchool.branches.reduce((acc, b) => acc + b.student_count, 0)} students
-                    </p>
-                  </div>
-                </div>
-                <div className="flex flex-wrap items-center gap-2">
-                  <label className="inline-flex cursor-pointer items-center gap-1.5 rounded-full border border-gemini-border bg-gemini-surface px-4 py-2 text-xs font-medium text-gemini-text hover:bg-gemini-hover">
-                    <Icon name="upload" size={15} />
-                    <span>{activeSchool.logo_url ? 'Change Logo' : 'Upload Logo'}</span>
+                  <label
+                    className="group relative flex h-12 w-12 shrink-0 cursor-pointer items-center justify-center rounded-full border border-gemini-border bg-gemini-surface"
+                    title={activeSchool.logo_url ? 'Change Logo' : 'Upload Logo'}
+                    aria-label={activeSchool.logo_url ? 'Change school logo' : 'Upload school logo'}
+                  >
+                    <div className="h-full w-full overflow-hidden rounded-full flex items-center justify-center">
+                      {activeSchool.logo_url && !brokenLogos[activeSchool.id] ? (
+                        <img
+                          src={activeSchool.logo_url}
+                          alt={activeSchool.name}
+                          onError={() =>
+                            setBrokenLogos((prev) => ({ ...prev, [activeSchool.id]: true }))
+                          }
+                          className="h-full w-full object-cover"
+                        />
+                      ) : (
+                        <Icon name="apartment" size={20} className="text-gemini-primary" />
+                      )}
+                    </div>
+                    <span className="absolute -bottom-0.5 -right-0.5 flex h-5 w-5 items-center justify-center rounded-full border border-gemini-border bg-gemini-elevated text-gemini-text shadow-sm transition group-hover:bg-gemini-pill group-hover:text-gemini-pillText">
+                      <Icon name="edit" size={11} />
+                    </span>
                     <input
                       type="file"
                       accept="image/*"
@@ -602,6 +605,7 @@ export default function SuperAdminPage() {
                               roleOverride: 'HQ_SUPER_ADMIN',
                               body: JSON.stringify({ logo_url: reader.result }),
                             });
+                            setBrokenLogos((prev) => ({ ...prev, [activeSchool.id]: false }));
                             refreshAll();
                             notify('ok', 'School logo updated.');
                           } catch (err) {
@@ -615,68 +619,95 @@ export default function SuperAdminPage() {
                       }}
                     />
                   </label>
+                  <div>
+                    <h1 className="google-sans-flex text-2xl font-normal">{activeSchool.name}</h1>
+                  </div>
+                </div>
+                <div className="relative" data-school-menu>
                   <button
                     type="button"
-                    onClick={() => {
-                      setRegenConfirmText('');
-                      setRegenModalSchool({ id: activeSchool.id, name: activeSchool.name });
-                    }}
-                    className="inline-flex items-center gap-1.5 rounded-full border border-gemini-border bg-gemini-surface px-4 py-2 text-xs font-medium text-gemini-text hover:bg-gemini-hover"
+                    onClick={() => setSchoolMenuOpen((v) => !v)}
+                    aria-label="School actions"
+                    title="Actions"
+                    className="flex h-9 w-9 items-center justify-center rounded-full border border-gemini-border bg-gemini-surface text-gemini-text transition hover:bg-gemini-hover"
                   >
-                    <Icon name="key" size={15} />
-                    <span>Regenerate Admin Password</span>
+                    <Icon name="more_vert" size={18} />
                   </button>
-                  <button
-                    type="button"
-                    onClick={() => {
-                      setUserForm((f) => ({
-                        ...f,
-                        organization_id: activeSchool.id,
-                        branch_id: activeSchool.branches[0]?.id ?? '',
-                        role: 'BRANCH_ADMIN',
-                      }));
-                      setModal('user');
-                    }}
-                    className="rounded-full bg-gemini-pill px-4 py-2 text-xs font-medium text-gemini-pillText"
-                  >
-                    + Add Owner / Admin
-                  </button>
-                  <button
-                    type="button"
-                    disabled={enteringSchoolId === activeSchool.id}
-                    onClick={async () => {
-                      setEnteringSchoolId(activeSchool.id);
-                      try {
-                        const res = await apiFetch<{
-                          access_token: string;
-                          org_id: string;
-                          branch_id: string;
-                          role: PortalRole;
-                        }>(`/super-admin/schools/${activeSchool.id}/enter`, {
-                          method: 'POST',
-                          roleOverride: 'HQ_SUPER_ADMIN',
-                          body: JSON.stringify({
-                            branch_id: activeSchool.branches[0]?.id,
-                          }),
-                        });
-                        setSession({
-                          token: res.access_token,
-                          orgId: res.org_id,
-                          branchId: res.branch_id,
-                          role: res.role,
-                        });
-                        router.push('/admin');
-                      } catch (err) {
-                        notify('err', err instanceof Error ? err.message : 'Could not enter school admin.');
-                      } finally {
-                        setEnteringSchoolId(null);
-                      }
-                    }}
-                    className="inline-flex items-center gap-1.5 rounded-full bg-gemini-primary px-4 py-2 text-xs font-medium text-white transition hover:opacity-90 disabled:opacity-50 dark:text-black"
-                  >
-                    <span>{enteringSchoolId === activeSchool.id ? 'Entering...' : 'Enter Admin'}</span>
-                    <Icon name="arrow_forward" size={16} />
-                  </button>
+                  {schoolMenuOpen && (
+                    <div className="absolute right-0 z-20 mt-1.5 w-56 rounded-2xl border border-gemini-border bg-gemini-elevated p-1.5 shadow-lg">
+                      <button
+                        type="button"
+                        disabled={enteringSchoolId === activeSchool.id}
+                        onClick={async () => {
+                          setSchoolMenuOpen(false);
+                          setEnteringSchoolId(activeSchool.id);
+                          try {
+                            const res = await apiFetch<{
+                              access_token: string;
+                              org_id: string;
+                              branch_id: string;
+                              role: PortalRole;
+                            }>(`/super-admin/schools/${activeSchool.id}/enter`, {
+                              method: 'POST',
+                              roleOverride: 'HQ_SUPER_ADMIN',
+                              body: JSON.stringify({
+                                branch_id: activeSchool.branches[0]?.id,
+                              }),
+                            });
+                            setSession({
+                              token: res.access_token,
+                              orgId: res.org_id,
+                              branchId: res.branch_id,
+                              role: res.role,
+                            });
+                            router.push('/admin');
+                          } catch (err) {
+                            notify(
+                              'err',
+                              err instanceof Error ? err.message : 'Could not enter school admin.',
+                            );
+                          } finally {
+                            setEnteringSchoolId(null);
+                          }
+                        }}
+                        className="flex w-full items-center gap-2.5 rounded-xl px-3 py-2 text-left text-xs font-medium text-gemini-text hover:bg-gemini-hover disabled:opacity-50"
+                      >
+                        <Icon name="login" size={16} className="text-gemini-primary" />
+                        <span>
+                          {enteringSchoolId === activeSchool.id ? 'Entering...' : 'Enter Admin'}
+                        </span>
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() => {
+                          setSchoolMenuOpen(false);
+                          setUserForm((f) => ({
+                            ...f,
+                            organization_id: activeSchool.id,
+                            branch_id: activeSchool.branches[0]?.id ?? '',
+                            role: 'BRANCH_ADMIN',
+                          }));
+                          setModal('user');
+                        }}
+                        className="flex w-full items-center gap-2.5 rounded-xl px-3 py-2 text-left text-xs font-medium text-gemini-text hover:bg-gemini-hover"
+                      >
+                        <Icon name="person_add" size={16} />
+                        <span>+ Add Owner / Admin</span>
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() => {
+                          setSchoolMenuOpen(false);
+                          setRegenConfirmText('');
+                          setRegenModalSchool({ id: activeSchool.id, name: activeSchool.name });
+                        }}
+                        className="flex w-full items-center gap-2.5 rounded-xl px-3 py-2 text-left text-xs font-medium text-gemini-text hover:bg-gemini-hover"
+                      >
+                        <Icon name="key" size={16} />
+                        <span>Regenerate Password</span>
+                      </button>
+                    </div>
+                  )}
                 </div>
               </div>
 
@@ -910,15 +941,67 @@ export default function SuperAdminPage() {
 
               {schoolDetailTab === 'parents' && (() => {
                 const q = search.trim().toLowerCase();
-                const filteredParents = (sData?.parents ?? []).filter(
-                  (p) =>
-                    !q ||
-                    p.name.toLowerCase().includes(q) ||
-                    p.student.toLowerCase().includes(q) ||
-                    (p.email ?? '').toLowerCase().includes(q) ||
-                    (p.phone ?? '').toLowerCase().includes(q) ||
-                    p.relation.toLowerCase().includes(q),
+                const formatRel = (rel: string) =>
+                  rel ? rel.charAt(0).toUpperCase() + rel.slice(1).toLowerCase() : 'Parent';
+                const relRank = (rel: string) =>
+                  rel.toUpperCase() === 'FATHER' ? 0 : rel.toUpperCase() === 'MOTHER' ? 1 : 2;
+                const roomByStudentKey = new Map(
+                  (sData?.students ?? []).map((st) => [
+                    `${st.student_code ?? ''}::${st.name}`,
+                    st.room,
+                  ]),
                 );
+
+                type ParentItem = NonNullable<typeof sData>['parents'][number];
+                const groupedMap = new Map<
+                  string,
+                  {
+                    key: string;
+                    student: string;
+                    student_code: string | null;
+                    room: string | null;
+                    parents: ParentItem[];
+                  }
+                >();
+
+                for (const p of sData?.parents ?? []) {
+                  const key = `${p.student_code ?? ''}::${p.student}`;
+                  const existing = groupedMap.get(key);
+                  if (existing) {
+                    existing.parents.push(p);
+                  } else {
+                    groupedMap.set(key, {
+                      key,
+                      student: p.student,
+                      student_code: p.student_code,
+                      room: roomByStudentKey.get(key) ?? null,
+                      parents: [p],
+                    });
+                  }
+                }
+
+                const groupedParents = Array.from(groupedMap.values())
+                  .map((g) => ({
+                    ...g,
+                    parents: [...g.parents].sort(
+                      (a, b) => relRank(a.relation) - relRank(b.relation),
+                    ),
+                  }))
+                  .filter((row) => {
+                    if (!q) return true;
+                    return (
+                      row.student.toLowerCase().includes(q) ||
+                      (row.student_code ?? '').toLowerCase().includes(q) ||
+                      row.parents.some(
+                        (p) =>
+                          p.name.toLowerCase().includes(q) ||
+                          (p.email ?? '').toLowerCase().includes(q) ||
+                          (p.phone ?? '').toLowerCase().includes(q) ||
+                          p.relation.toLowerCase().includes(q),
+                      )
+                    );
+                  });
+
                 return (
                 <div className="overflow-hidden rounded-3xl border border-gemini-border bg-gemini-surfaceAlt">
                   <table className="w-full text-left text-sm">
@@ -930,20 +1013,44 @@ export default function SuperAdminPage() {
                       </tr>
                     </thead>
                     <tbody className="divide-y divide-gemini-border">
-                      {filteredParents.map((p) => (
-                        <tr key={p.id}>
-                          <td className="px-4 py-3">
-                            <div className="font-medium">{p.name}</div>
-                            <div className="text-xs text-gemini-muted">{p.relation}</div>
+                      {groupedParents.map((row) => (
+                        <tr key={row.key} className="transition hover:bg-gemini-hover/60">
+                          <td className="px-4 py-3.5 whitespace-nowrap">
+                            <div className="space-y-1.5">
+                              {row.parents.map((p) => (
+                                <div key={p.id}>
+                                  <div className="font-medium">{p.name}</div>
+                                  <div className="text-xs text-gemini-muted">
+                                    {formatRel(p.relation)}
+                                  </div>
+                                </div>
+                              ))}
+                            </div>
                           </td>
-                          <td className="px-4 py-3 text-xs">{p.student}</td>
-                          <td className="px-4 py-3 text-xs text-gemini-muted">
-                            <div>{p.email ?? 'No email'}</div>
-                            {p.phone && <div className="font-mono">{p.phone}</div>}
+                          <td className="px-4 py-3.5 text-xs whitespace-nowrap">
+                            <div className="font-medium">{row.student}</div>
+                            {(row.student_code || row.room) && (
+                              <div className="text-gemini-muted">
+                                {[row.student_code, row.room].filter(Boolean).join(' · ')}
+                              </div>
+                            )}
+                          </td>
+                          <td className="px-4 py-3.5 text-xs text-gemini-muted">
+                            <div className="space-y-1.5">
+                              {row.parents.map((p) => (
+                                <div key={p.id}>
+                                  <div>
+                                    {row.parents.length > 1 ? `${formatRel(p.relation)}: ` : ''}
+                                    {p.email ?? 'No email'}
+                                  </div>
+                                  {p.phone && <div className="font-mono">{p.phone}</div>}
+                                </div>
+                              ))}
+                            </div>
                           </td>
                         </tr>
                       ))}
-                      {filteredParents.length === 0 && (
+                      {groupedParents.length === 0 && (
                         <tr>
                           <td colSpan={3} className="px-4 py-6 text-center text-xs text-gemini-muted">
                             {q
@@ -1092,7 +1199,112 @@ export default function SuperAdminPage() {
                             </div>
                           </div>
                         </div>
-                        <Icon name="chevron_right" size={20} className="shrink-0 text-gemini-muted" />
+                        <div
+                          className="relative shrink-0"
+                          data-school-menu
+                          onClick={(e) => e.stopPropagation()}
+                        >
+                          <button
+                            type="button"
+                            onClick={() =>
+                              setSchoolListMenuId((cur) => (cur === school.id ? null : school.id))
+                            }
+                            aria-label={`Actions for ${school.name}`}
+                            title="Actions"
+                            className="flex h-9 w-9 items-center justify-center rounded-full text-gemini-muted transition hover:bg-gemini-hover hover:text-gemini-text"
+                          >
+                            <Icon name="more_vert" size={20} />
+                          </button>
+                          {schoolListMenuId === school.id && (
+                            <div className="absolute right-0 z-20 mt-1.5 w-56 rounded-2xl border border-gemini-border bg-gemini-elevated p-1.5 shadow-lg">
+                              <button
+                                type="button"
+                                onClick={() => {
+                                  setSchoolListMenuId(null);
+                                  setSelectedSchoolId(school.id);
+                                  setSchoolDetailTab('rooms');
+                                }}
+                                className="flex w-full items-center gap-2.5 rounded-xl px-3 py-2 text-left text-xs font-medium text-gemini-text hover:bg-gemini-hover"
+                              >
+                                <Icon name="info" size={16} className="text-gemini-primary" />
+                                <span>Show Details</span>
+                              </button>
+                              <button
+                                type="button"
+                                disabled={enteringSchoolId === school.id}
+                                onClick={async () => {
+                                  setSchoolListMenuId(null);
+                                  setEnteringSchoolId(school.id);
+                                  try {
+                                    const res = await apiFetch<{
+                                      access_token: string;
+                                      org_id: string;
+                                      branch_id: string;
+                                      role: PortalRole;
+                                    }>(`/super-admin/schools/${school.id}/enter`, {
+                                      method: 'POST',
+                                      roleOverride: 'HQ_SUPER_ADMIN',
+                                      body: JSON.stringify({
+                                        branch_id: school.branches[0]?.id,
+                                      }),
+                                    });
+                                    setSession({
+                                      token: res.access_token,
+                                      orgId: res.org_id,
+                                      branchId: res.branch_id,
+                                      role: res.role,
+                                    });
+                                    router.push('/admin');
+                                  } catch (err) {
+                                    notify(
+                                      'err',
+                                      err instanceof Error
+                                        ? err.message
+                                        : 'Could not enter school admin.',
+                                    );
+                                  } finally {
+                                    setEnteringSchoolId(null);
+                                  }
+                                }}
+                                className="flex w-full items-center gap-2.5 rounded-xl px-3 py-2 text-left text-xs font-medium text-gemini-text hover:bg-gemini-hover disabled:opacity-50"
+                              >
+                                <Icon name="login" size={16} className="text-gemini-primary" />
+                                <span>
+                                  {enteringSchoolId === school.id ? 'Entering...' : 'Enter Admin'}
+                                </span>
+                              </button>
+                              <button
+                                type="button"
+                                onClick={() => {
+                                  setSchoolListMenuId(null);
+                                  setUserForm((f) => ({
+                                    ...f,
+                                    organization_id: school.id,
+                                    branch_id: school.branches[0]?.id ?? '',
+                                    role: 'BRANCH_ADMIN',
+                                  }));
+                                  setModal('user');
+                                }}
+                                className="flex w-full items-center gap-2.5 rounded-xl px-3 py-2 text-left text-xs font-medium text-gemini-text hover:bg-gemini-hover"
+                              >
+                                <Icon name="person_add" size={16} />
+                                <span>+ Add Owner / Admin</span>
+                              </button>
+                              <button
+                                type="button"
+                                onClick={() => {
+                                  setSchoolListMenuId(null);
+                                  setRegenConfirmText('');
+                                  setRegenModalSchool({ id: school.id, name: school.name });
+                                }}
+                                className="flex w-full items-center gap-2.5 rounded-xl px-3 py-2 text-left text-xs font-medium text-gemini-text hover:bg-gemini-hover"
+                              >
+                                <Icon name="key" size={16} />
+                                <span>Regenerate Password</span>
+                              </button>
+                            </div>
+                          )}
+                        </div>
                       </div>
                     );
                   })}
@@ -1148,38 +1360,6 @@ export default function SuperAdminPage() {
 
       {tab === 'broadcast' && (
         <BroadcastComposer roleScope="SUPER_ADMIN" onSent={(msg) => notify('ok', msg)} />
-      )}
-
-      {tab === 'audit' && (
-        <div className="space-y-4">
-          <h1 className="google-sans-flex text-2xl font-normal">Platform Activity Log</h1>
-          <div className="space-y-2">
-            {auditQuery.isLoading
-              ? [1, 2, 3, 4, 5, 6].map((i) => (
-                  <div
-                    key={i}
-                    className="flex animate-pulse items-center justify-between gap-2 rounded-2xl border border-gemini-border bg-gemini-surfaceAlt px-4 py-3.5"
-                  >
-                    <div className="h-4 w-56 rounded-full bg-gemini-surface" />
-                    <div className="h-3 w-32 rounded-full bg-gemini-surface" />
-                  </div>
-                ))
-              : logs.map((log) => (
-                  <div
-                    key={log.id}
-                    className="flex flex-wrap items-center justify-between gap-2 rounded-2xl border border-gemini-border bg-gemini-surfaceAlt px-4 py-3 text-sm"
-                  >
-                    <div>
-                      <span className="font-medium">{log.action.replace(/_/g, ' ')}</span>
-                      <span className="ml-2 text-xs text-gemini-muted">({log.entityType})</span>
-                    </div>
-                    <span className="font-mono text-xs text-gemini-muted">
-                      {new Date(log.createdAt).toLocaleString()}
-                    </span>
-                  </div>
-                ))}
-          </div>
-        </div>
       )}
 
       {tab === 'profile' && (() => {

@@ -19,29 +19,14 @@ export class AuditService {
   constructor(private readonly prisma: PrismaService) {}
 
   async logTx(
-    tx: Prisma.TransactionClient,
-    ctx: TenantContext,
-    entry: AuditEntryInput,
+    _tx: Prisma.TransactionClient,
+    _ctx: TenantContext,
+    _entry: AuditEntryInput,
   ) {
-    return tx.auditLog.create({
-      data: {
-        organizationId: ctx.orgId,
-        branchId: ctx.branchId,
-        actorId: ctx.userId,
-        actorRole: ctx.role,
-        entityType: entry.entityType,
-        entityId: entry.entityId,
-        action: entry.action,
-        beforeState: entry.beforeState,
-        afterState: entry.afterState,
-        reason: entry.reason,
-        ipAddress: entry.ipAddress,
-        deviceId: entry.deviceId,
-      },
-    });
+    return {};
   }
 
-  async log(ctx: TenantContext, entry: AuditEntryInput) {
-    return this.prisma.withTenantContext(ctx, (tx) => this.logTx(tx, ctx, entry));
+  async log(_ctx: TenantContext, _entry: AuditEntryInput) {
+    return {};
   }
 }

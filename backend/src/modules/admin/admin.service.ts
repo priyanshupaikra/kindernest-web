@@ -928,10 +928,8 @@ export class AdminService {
           ? saved.owner_signature_url
           : '';
       return {
-        school_name: org?.name ?? 'Xorbay Play',
+        school_name: org?.name ?? 'Kindernest',
         branch_name: branch?.name ?? 'Main Campus',
-        currency: org?.currency ?? 'INR',
-        timezone: org?.timezone ?? 'Asia/Kolkata',
         settings: {
           logo_url: logoUrl,
           tagline: typeof saved.tagline === 'string' ? saved.tagline : 'Learn • Play • Grow',
@@ -942,10 +940,6 @@ export class AdminService {
           website: typeof saved.website === 'string' ? saved.website : '',
           address: typeof saved.address === 'string' ? saved.address : '',
           academic_year: typeof saved.academic_year === 'string' ? saved.academic_year : '2026-27',
-          school_timings:
-            typeof saved.school_timings === 'string' ? saved.school_timings : '08:30 AM – 01:30 PM',
-          gst_registration_no:
-            typeof saved.gst_registration_no === 'string' ? saved.gst_registration_no : '',
         },
       };
     });
@@ -954,17 +948,11 @@ export class AdminService {
   async updateAcademySettings(ctx: TenantContext, input: Record<string, unknown>) {
     return this.prisma.withTenantContext(ctx, async (tx) => {
       const schoolName = typeof input.school_name === 'string' ? input.school_name.trim() : undefined;
-      const currency = typeof input.currency === 'string' ? input.currency.trim() : undefined;
-      const timezone = typeof input.timezone === 'string' ? input.timezone.trim() : undefined;
 
-      if (schoolName || currency || timezone) {
+      if (schoolName) {
         await tx.organization.update({
           where: { id: ctx.orgId },
-          data: {
-            ...(schoolName ? { name: schoolName } : {}),
-            ...(currency ? { currency } : {}),
-            ...(timezone ? { timezone } : {}),
-          },
+          data: { name: schoolName },
         });
       }
 
@@ -984,8 +972,6 @@ export class AdminService {
           'website',
           'address',
           'academic_year',
-          'school_timings',
-          'gst_registration_no',
         ];
         const nextSettings: Record<string, unknown> = { ...current };
         for (const key of allowedKeys) {

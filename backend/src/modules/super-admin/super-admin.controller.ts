@@ -81,11 +81,6 @@ export class SuperAdminController {
     });
   }
 
-  @Get('audit')
-  listAudit() {
-    return this.superAdminService.listAuditLogs();
-  }
-
   @Get('school-data')
   schoolData(@Tenant() ctx: TenantContext, @Query('orgId') orgId?: string) {
     return this.superAdminService.getSchoolData(ctx, orgId);

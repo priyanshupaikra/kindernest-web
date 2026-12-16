@@ -132,29 +132,13 @@ export class TenantContextMiddleware implements NestMiddleware {
   }
 
   private async auditCrossBranchAttempt(
-    orgId: string,
-    branchId: string | null,
-    userId: string,
-    role: string,
-    requestedBranchId: string,
-    ipAddress?: string,
+    _orgId: string,
+    _branchId: string | null,
+    _userId: string,
+    _role: string,
+    _requestedBranchId: string,
+    _ipAddress?: string,
   ) {
-    try {
-      await this.prisma.auditLog.create({
-        data: {
-          organizationId: orgId,
-          branchId,
-          actorId: userId,
-          actorRole: role,
-          entityType: 'branch',
-          entityId: requestedBranchId,
-          action: 'CROSS_BRANCH_ACCESS_DENIED',
-          reason: 'Requested branch is outside user memberships',
-          ipAddress,
-        },
-      });
-    } catch {
-      // Never mask 403 FORBIDDEN_BRANCH if audit insert fails (e.g. non-UUID test header)
-    }
+    // Audit log table removed
   }
 }
