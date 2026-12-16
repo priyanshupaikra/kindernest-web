@@ -208,7 +208,7 @@ export default function FamilyPortalPage() {
   } | null>(null);
 
   useEffect(() => {
-    const key = `kindernest_tiffin_plan_${primaryChild?.id || 'default'}`;
+    const key = `kindernest_tiffin_plan_${primaryChild?.student_id || 'default'}`;
     try {
       const raw = window.localStorage.getItem(key);
       if (raw) {
@@ -226,7 +226,7 @@ export default function FamilyPortalPage() {
     } catch {
       // Ignore malformed stored plan
     }
-  }, [primaryChild?.id]);
+  }, [primaryChild?.student_id]);
 
   const toggleParentFeedReaction = async (
     feedItemId: string,
@@ -1553,60 +1553,60 @@ export default function FamilyPortalPage() {
                         );
                       })()}
                     </div>
-                    <div
-                      className={`mt-1 flex flex-wrap items-center gap-1 ${
-                        m.is_mine ? 'justify-end' : 'justify-start'
-                      }`}
-                    >
-                      {'my_reaction' in m && m.my_reaction && (
-                        <button
-                          type="button"
-                          onClick={() =>
-                            void toggleParentReaction(m.id, m.my_reaction!, m.my_reaction)
-                          }
-                          title="Remove reaction"
-                          aria-label={`Remove ${m.my_reaction} reaction`}
-                          className="inline-flex items-center gap-1 rounded-full border border-gemini-border bg-gemini-surface px-2 py-0.5 text-xs transition hover:bg-gemini-hover"
+                    {(() => {
+                      const myReaction =
+                        'my_reaction' in m && typeof m.my_reaction === 'string'
+                          ? m.my_reaction
+                          : null;
+                      return (
+                        <div
+                          className={`mt-1 flex flex-wrap items-center gap-1 ${
+                            m.is_mine ? 'justify-end' : 'justify-start'
+                          }`}
                         >
-                          <span>{m.my_reaction}</span>
-                        </button>
-                      )}
-                      <button
-                        type="button"
-                        onClick={() =>
-                          setOpenReactionMsgId((prev) => (prev === m.id ? null : m.id))
-                        }
-                        title="React"
-                        aria-label="React to message"
-                        className="inline-flex h-6 w-6 items-center justify-center rounded-full text-gemini-muted transition hover:bg-gemini-surface hover:text-gemini-text"
-                      >
-                        <Icon name="add_reaction" size={14} />
-                      </button>
-                      {openReactionMsgId === m.id && (
-                        <div className="inline-flex items-center gap-1 rounded-full border border-gemini-border bg-gemini-elevated px-2 py-0.5 shadow-sm">
-                          {['❤️', '👍', '😊', '🎉', '🙏'].map((emoji) => (
+                          {myReaction && (
                             <button
-                              key={emoji}
                               type="button"
-                              onClick={() =>
-                                void toggleParentReaction(
-                                  m.id,
-                                  emoji,
-                                  'my_reaction' in m ? m.my_reaction : null,
-                                )
-                              }
-                              className={`rounded-full px-1 py-0.5 text-sm transition hover:scale-110 ${
-                                'my_reaction' in m && m.my_reaction === emoji
-                                  ? 'bg-gemini-surface'
-                                  : ''
-                              }`}
+                              onClick={() => void toggleParentReaction(m.id, myReaction, myReaction)}
+                              title="Remove reaction"
+                              aria-label={`Remove ${myReaction} reaction`}
+                              className="inline-flex items-center gap-1 rounded-full border border-gemini-border bg-gemini-surface px-2 py-0.5 text-xs transition hover:bg-gemini-hover"
                             >
-                              {emoji}
+                              <span>{myReaction}</span>
                             </button>
-                          ))}
+                          )}
+                          <button
+                            type="button"
+                            onClick={() =>
+                              setOpenReactionMsgId((prev) => (prev === m.id ? null : m.id))
+                            }
+                            title="React"
+                            aria-label="React to message"
+                            className="inline-flex h-6 w-6 items-center justify-center rounded-full text-gemini-muted transition hover:bg-gemini-surface hover:text-gemini-text"
+                          >
+                            <Icon name="add_reaction" size={14} />
+                          </button>
+                          {openReactionMsgId === m.id && (
+                            <div className="inline-flex items-center gap-1 rounded-full border border-gemini-border bg-gemini-elevated px-2 py-0.5 shadow-sm">
+                              {['❤️', '👍', '😊', '🎉', '🙏'].map((emoji) => (
+                                <button
+                                  key={emoji}
+                                  type="button"
+                                  onClick={() =>
+                                    void toggleParentReaction(m.id, emoji, myReaction)
+                                  }
+                                  className={`rounded-full px-1 py-0.5 text-sm transition hover:scale-110 ${
+                                    myReaction === emoji ? 'bg-gemini-surface' : ''
+                                  }`}
+                                >
+                                  {emoji}
+                                </button>
+                              ))}
+                            </div>
+                          )}
                         </div>
-                      )}
-                    </div>
+                      );
+                    })()}
                   </div>
                 ))
               )}
@@ -1938,7 +1938,7 @@ export default function FamilyPortalPage() {
 
       {tab === 'learning' && (() => {
         const todayName = new Date().toLocaleDateString('en-US', { weekday: 'long' });
-        const storageKey = `kindernest_tiffin_plan_${primaryChild?.id || 'default'}`;
+        const storageKey = `kindernest_tiffin_plan_${primaryChild?.student_id || 'default'}`;
         const persistTiffin = (next: Record<WeekDay, TiffinItem[]>) => {
           setTiffinPlan(next);
           try {
@@ -1996,12 +1996,12 @@ export default function FamilyPortalPage() {
               </div>
             </div>
 
-            {primaryChild?.allergies && primaryChild.allergies.length > 0 && (
+            {primaryChild?.allergens && primaryChild.allergens.length > 0 && (
               <div className="flex items-center gap-2 rounded-2xl border border-red-200 bg-red-50/70 px-4 py-2.5 text-xs text-allergy dark:border-red-900/40 dark:bg-red-950/30">
                 <Icon name="warning" size={16} />
                 <span>
                   Allergy reminder for {childFullName}:{' '}
-                  <span className="font-semibold">{primaryChild.allergies.join(', ')}</span>
+                  <span className="font-semibold">{primaryChild.allergens.join(', ')}</span>
                 </span>
               </div>
             )}
