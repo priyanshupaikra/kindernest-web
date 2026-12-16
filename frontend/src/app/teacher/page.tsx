@@ -125,6 +125,13 @@ export default function TeacherPortalPage() {
           student_names?: string[];
           photo_url?: string | null;
           video_url?: string | null;
+          my_reaction?: string | null;
+          reactions?: Array<{
+            emoji: string;
+            user_name: string;
+            relation: string | null;
+            user_id: string;
+          }>;
         }>;
       }>(`/activities?room_id=${roomId}`, { roleOverride: 'TEACHER' })
         .then((res) => {
@@ -173,6 +180,8 @@ export default function TeacherPortalPage() {
                   }),
               ...(typeof d.edited_at === 'string' ? { editedAt: d.edited_at } : {}),
               ...(typeof d.pinned_until === 'string' ? { pinnedUntil: d.pinned_until } : {}),
+              myReaction: a.my_reaction ?? null,
+              reactions: a.reactions ?? [],
             };
           });
           setRoomFeedItems((prev) => [
@@ -330,6 +339,12 @@ export default function TeacherPortalPage() {
       pinnedUntil?: string | null;
       deletedByName?: string | null;
       editedAt?: string | null;
+      reactions?: Array<{
+        emoji: string;
+        user_name: string;
+        relation: string | null;
+        user_id: string;
+      }>;
     }>
   >([]);
 
@@ -583,7 +598,7 @@ export default function TeacherPortalPage() {
 
   return (
     <NotebookShell
-      portalName="Teacher & Staff"
+      portalName="Teacher"
       roleBadge="Teacher"
       searchPlaceholder="Find a child..."
       searchValue={search}
@@ -1379,34 +1394,56 @@ export default function TeacherPortalPage() {
                         </div>
                       </>
                     )}
-                    {item.notes && <p className="text-sm leading-snug text-gemini-text">{item.notes}</p>}
                     {item.photoUrl && (
                       <button
                         type="button"
                         onClick={() => setLightboxPhoto(item.photoUrl!)}
-                        className="mt-2 inline-block max-w-[240px] overflow-hidden rounded-xl border border-gemini-border bg-gemini-surfaceAlt text-left transition hover:opacity-95"
+                        className="mb-1.5 mt-1 inline-block max-w-[240px] overflow-hidden rounded-xl border border-gemini-border bg-gemini-surfaceAlt text-left transition hover:opacity-95"
                       >
                         <img loading="lazy" src={item.photoUrl} alt={item.title} className="max-h-56 w-auto object-contain" />
                       </button>
                     )}
                     {item.videoUrl && (
-                      <div className="mt-2 inline-block max-w-[260px] overflow-hidden rounded-xl border border-gemini-border bg-gemini-surfaceAlt">
+                      <div className="mb-1.5 mt-1 inline-block max-w-[260px] overflow-hidden rounded-xl border border-gemini-border bg-gemini-surfaceAlt">
                         <video src={item.videoUrl} controls className="max-h-56 w-full" />
                       </div>
                     )}
+                    <div className="flex flex-wrap items-end gap-x-2.5 gap-y-0.5">
+                      {item.notes && <span className="text-sm leading-snug text-gemini-text">{item.notes}</span>}
+                      <span className="ml-auto flex shrink-0 items-center gap-1 self-end pb-[1px] font-mono text-[10px] leading-none text-gemini-muted">
+                        {item.editedAt && !item.deletedByName && (
+                          <span className="italic">edited</span>
+                        )}
+                        {isPinned && !item.deletedByName && (
+                          <Icon name="keep" size={11} className="text-gemini-primary" />
+                        )}
+                        <span>{item.time}</span>
+                        <Icon name="done_all" size={13} className="text-gemini-primary" />
+                      </span>
+                    </div>
                     </>
                     )}
-                    <div className="mt-1 flex items-center justify-end gap-1 font-mono text-[10px] text-gemini-muted">
-                      {item.editedAt && !item.deletedByName && (
-                        <span className="italic">edited</span>
-                      )}
-                      {isPinned && !item.deletedByName && (
-                        <Icon name="keep" size={11} className="text-gemini-primary" />
-                      )}
-                      <span>{item.time}</span>
-                      <Icon name="done_all" size={13} className="text-gemini-primary" />
-                    </div>
                   </div>
+                  {!item.deletedByName && item.reactions && item.reactions.length > 0 && (
+                    <div
+                      className={`mt-1 flex flex-wrap items-center gap-1 ${
+                        item.isMine !== false ? 'justify-end' : 'justify-start'
+                      }`}
+                    >
+                      {item.reactions.map((r) => (
+                        <span
+                          key={`${item.id}-${r.user_id}`}
+                          className="inline-flex items-center gap-1 rounded-full border border-gemini-border bg-gemini-surface px-2 py-0.5 text-[11px] text-gemini-text"
+                        >
+                          <span>{r.emoji}</span>
+                          <span className="font-medium">
+                            {r.user_name}
+                            {r.relation ? ` (${r.relation})` : ''}
+                          </span>
+                        </span>
+                      ))}
+                    </div>
+                  )}
                 </div>
                 );
               })}

@@ -191,6 +191,7 @@ export class ClassroomService {
         string,
         {
           id: string;
+          activityIds: string[];
           type: string;
           room_id: string;
           occurred_at: Date;
@@ -209,6 +210,7 @@ export class ClassroomService {
         const studentName = `${act.student.firstName} ${act.student.lastName}`.trim();
         const existing = grouped.get(key);
         if (existing) {
+          existing.activityIds.push(act.id);
           if (!existing.student_names.includes(studentName)) {
             existing.student_names.push(studentName);
           }
@@ -230,6 +232,7 @@ export class ClassroomService {
 
         grouped.set(key, {
           id: act.id,
+          activityIds: [act.id],
           type: act.type,
           room_id: act.roomId,
           occurred_at: act.occurredAt,
@@ -243,7 +246,150 @@ export class ClassroomService {
         });
       }
 
-      return { activities: Array.from(grouped.values()) };
+      const allActivityIds = Array.from(grouped.values()).flatMap((g) => g.activityIds);
+      const feedReactions = allActivityIds.length
+        ? await tx.feedReaction.findMany({
+            where: { targetId: { in: allActivityIds } },
+            orderBy: { createdAt: 'asc' },
+          })
+        : [];
+      const reactorIds = Array.from(new Set(feedReactions.map((r) => r.userId)));
+      const reactors = reactorIds.length
+        ? await tx.user.findMany({
+            where: { id: { in: reactorIds } },
+            select: {
+              id: true,
+              fullName: true,
+              memberships: {
+                where: { organizationId: ctx.orgId },
+                select: { role: true },
+                take: 1,
+              },
+              guardianships: {
+                select: { relation: true },
+                take: 1,
+              },
+            },
+          })
+        : [];
+      const reactorMap = new Map(
+        reactors.map((u) => {
+          const rel = u.guardianships[0]?.relation;
+          const role = u.memberships[0]?.role;
+          const label = rel
+            ? rel.charAt(0) + rel.slice(1).toLowerCase()
+            : role === 'TEACHER' || role === 'STAFF'
+              ? 'Teacher'
+              : role === 'BRANCH_ADMIN' || role === 'HQ_SUPER_ADMIN'
+                ? 'Admin'
+                : null;
+          return [u.id, { name: u.fullName, relation: label }];
+        }),
+      );
+
+      return {
+        activities: Array.from(grouped.values()).map(({ activityIds, ...rest }) => {
+          const idSet = new Set(activityIds);
+          const matching = feedReactions.filter((r) => idSet.has(r.targetId));
+          const deduped = new Map<
+            string,
+            { emoji: string; user_name: string; relation: string | null; user_id: string }
+          >();
+          let myReaction: string | null = null;
+          for (const r of matching) {
+            if (r.userId === ctx.userId) myReaction = r.emoji;
+            const info = reactorMap.get(r.userId);
+            deduped.set(r.userId, {
+              emoji: r.emoji,
+              user_name: info?.name ?? 'User',
+              relation: info?.relation ?? null,
+              user_id: r.userId,
+            });
+          }
+          return {
+            ...rest,
+            my_reaction: myReaction,
+            reactions: Array.from(deduped.values()),
+          };
+        }),
+      };
+    });
+  }
+
+  private async resolveActivityTargetId(
+    tx: Prisma.TransactionClient,
+    orgId: string,
+    activityId: string,
+  ) {
+    const existing = await tx.activity.findFirst({
+      where: { id: activityId, organizationId: orgId, deletedAt: null },
+    });
+    if (!existing) {
+      throw new ApiException(HttpStatus.NOT_FOUND, 'NOT_FOUND', 'Activity not found.');
+    }
+    const batch = existing.clientEventId
+      ? await tx.activity.findMany({
+          where: {
+            organizationId: orgId,
+            clientEventId: existing.clientEventId,
+            deletedAt: null,
+          },
+          select: { id: true },
+        })
+      : [{ id: existing.id }];
+    const batchIds = batch.map((b) => b.id);
+    const feedItem = await tx.feedItem.findFirst({
+      where: { organizationId: orgId, sourceRef: { in: batchIds } },
+      select: { sourceRef: true, id: true },
+    });
+    return {
+      targetId: feedItem?.sourceRef || existing.id,
+      branchId: existing.branchId,
+    };
+  }
+
+  async setActivityReaction(ctx: TenantContext, activityId: string, emoji: string) {
+    const result = await this.prisma.withTenantContext(ctx, async (tx) => {
+      const { targetId, branchId } = await this.resolveActivityTargetId(
+        tx,
+        ctx.orgId,
+        activityId,
+      );
+      const reaction = await tx.feedReaction.upsert({
+        where: { targetId_userId: { targetId, userId: ctx.userId } },
+        create: {
+          organizationId: ctx.orgId,
+          branchId,
+          targetId,
+          userId: ctx.userId,
+          emoji,
+        },
+        update: { emoji },
+      });
+      return { reaction: { activity_id: activityId, emoji: reaction.emoji }, branchId };
+    });
+
+    this.realtime.emit('feed.new', ctx.orgId, result.branchId, {
+      activity_id: activityId,
+    });
+    return result.reaction;
+  }
+
+  async removeActivityReaction(ctx: TenantContext, activityId: string) {
+    const result = await this.prisma.withTenantContext(ctx, async (tx) => {
+      const { targetId, branchId } = await this.resolveActivityTargetId(
+        tx,
+        ctx.orgId,
+        activityId,
+      );
+      await tx.feedReaction.deleteMany({
+        where: { targetId, userId: ctx.userId },
+      });
+      return { branchId };
+    });
+
+    this.realtime.emit('feed.new', ctx.orgId, result.branchId, {
+      activity_id: activityId,
     });
   }
 

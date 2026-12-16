@@ -260,6 +260,19 @@ export class FamilyService {
         }),
       ];
 
+      const feedTargetIds = Array.from(
+        new Set(sliced.map((i) => i.sourceRef || i.id)),
+      );
+      const myFeedReactions = feedTargetIds.length
+        ? await tx.feedReaction.findMany({
+            where: { targetId: { in: feedTargetIds }, userId: ctx.userId },
+            select: { targetId: true, emoji: true },
+          })
+        : [];
+      const myFeedReactionMap = new Map(
+        myFeedReactions.map((r) => [r.targetId, r.emoji]),
+      );
+
       return {
         items: sliced.map((i) => {
           const payload = (i.payload ?? {}) as Record<string, unknown>;
@@ -289,6 +302,7 @@ export class FamilyService {
             photo_url: firstPhoto || payloadPhoto || null,
             video_url: firstVideo || payloadVideo || null,
             signed_media_urls: signedUrls,
+            my_reaction: myFeedReactionMap.get(i.sourceRef || i.id) ?? null,
           };
         }),
         attendance_events: attendanceEvents.map((ev) => ({
@@ -303,6 +317,80 @@ export class FamilyService {
         onboarding_events: onboardingEvents,
         next_cursor: hasMore ? sliced[sliced.length - 1].createdAt.toISOString() : null,
       };
+    });
+  }
+
+  async setFeedReaction(ctx: TenantContext, feedItemId: string, emoji: string) {
+    const result = await this.prisma.withTenantContext(ctx, async (tx) => {
+      const item = await tx.feedItem.findFirst({
+        where: { id: feedItemId, organizationId: ctx.orgId },
+      });
+      if (!item) {
+        throw new ApiException(HttpStatus.NOT_FOUND, 'NOT_FOUND', 'Feed item not found.');
+      }
+
+      const links = await this.getApprovedGuardianships(tx, ctx);
+      const studentIds = links.map((l) => l.studentId);
+      const assignments = studentIds.length
+        ? await tx.roomAssignment.findMany({
+            where: { studentId: { in: studentIds }, assignedTo: null },
+            select: { roomId: true },
+          })
+        : [];
+      const roomIds = assignments.map((a) => a.roomId);
+      const canAccess =
+        item.audienceScope === AudienceScope.BRANCH ||
+        (item.audienceScope === AudienceScope.STUDENT &&
+          item.studentId !== null &&
+          studentIds.includes(item.studentId)) ||
+        (item.audienceScope === AudienceScope.ROOM &&
+          item.roomId !== null &&
+          roomIds.includes(item.roomId));
+      if (!canAccess) {
+        throw new ApiException(HttpStatus.FORBIDDEN, 'FORBIDDEN_ROLE', 'Access denied.');
+      }
+
+      const targetId = item.sourceRef || item.id;
+      const reaction = await tx.feedReaction.upsert({
+        where: { targetId_userId: { targetId, userId: ctx.userId } },
+        create: {
+          organizationId: ctx.orgId,
+          branchId: item.branchId,
+          targetId,
+          userId: ctx.userId,
+          emoji,
+        },
+        update: { emoji },
+      });
+      return {
+        reaction: { feed_item_id: item.id, emoji: reaction.emoji },
+        branchId: item.branchId,
+      };
+    });
+
+    this.realtime.emit('feed.new', ctx.orgId, result.branchId, {
+      feed_item_id: feedItemId,
+    });
+    return result.reaction;
+  }
+
+  async removeFeedReaction(ctx: TenantContext, feedItemId: string) {
+    const result = await this.prisma.withTenantContext(ctx, async (tx) => {
+      const item = await tx.feedItem.findFirst({
+        where: { id: feedItemId, organizationId: ctx.orgId },
+      });
+      if (!item) {
+        throw new ApiException(HttpStatus.NOT_FOUND, 'NOT_FOUND', 'Feed item not found.');
+      }
+      const targetId = item.sourceRef || item.id;
+      await tx.feedReaction.deleteMany({
+        where: { targetId, userId: ctx.userId },
+      });
+      return { branchId: item.branchId };
+    });
+
+    this.realtime.emit('feed.new', ctx.orgId, result.branchId, {
+      feed_item_id: feedItemId,
     });
   }
 
@@ -1088,6 +1176,19 @@ export class FamilyService {
         orderBy: { createdAt: 'asc' },
       });
 
+      const myReactions = messages.length
+        ? await tx.messageReaction.findMany({
+            where: {
+              messageId: { in: messages.map((m) => m.id) },
+              userId: ctx.userId,
+            },
+            select: { messageId: true, emoji: true },
+          })
+        : [];
+      const myReactionByMessageId = new Map(
+        myReactions.map((r) => [r.messageId, r.emoji]),
+      );
+
       const senderIds = Array.from(new Set(messages.map((m) => m.senderId)));
       const senders = senderIds.length
         ? await tx.user.findMany({
@@ -1145,9 +1246,89 @@ export class FamilyService {
             sender_name: info?.name ?? 'User',
             sender_role: info?.role ?? 'PARENT',
             is_mine: m.senderId === ctx.userId,
+            my_reaction: myReactionByMessageId.get(m.id) ?? null,
           };
         }),
       };
+    });
+  }
+
+  async setMessageReaction(ctx: TenantContext, messageId: string, emoji: string) {
+    const result = await this.prisma.withTenantContext(ctx, async (tx) => {
+      const msg = await tx.message.findFirst({
+        where: { id: messageId, organizationId: ctx.orgId, deletedAt: null },
+        include: { thread: true },
+      });
+      if (!msg || !msg.thread.studentId) {
+        throw new ApiException(HttpStatus.NOT_FOUND, 'NOT_FOUND', 'Message not found.');
+      }
+      const guard = await tx.guardianship.findFirst({
+        where: {
+          studentId: msg.thread.studentId,
+          guardianId: ctx.userId,
+          canView: true,
+        },
+      });
+      if (!guard) {
+        throw new ApiException(HttpStatus.FORBIDDEN, 'FORBIDDEN_ROLE', 'Access denied.');
+      }
+
+      const reaction = await tx.messageReaction.upsert({
+        where: { messageId_userId: { messageId, userId: ctx.userId } },
+        create: {
+          organizationId: ctx.orgId,
+          branchId: msg.branchId,
+          messageId,
+          userId: ctx.userId,
+          emoji,
+        },
+        update: { emoji },
+      });
+
+      return {
+        reaction: { message_id: reaction.messageId, emoji: reaction.emoji },
+        branchId: msg.branchId,
+        threadId: msg.threadId,
+      };
+    });
+
+    this.realtime.emit('chat.message', ctx.orgId, result.branchId, {
+      thread_id: result.threadId,
+      message_id: messageId,
+    });
+    return result.reaction;
+  }
+
+  async removeMessageReaction(ctx: TenantContext, messageId: string) {
+    const result = await this.prisma.withTenantContext(ctx, async (tx) => {
+      const msg = await tx.message.findFirst({
+        where: { id: messageId, organizationId: ctx.orgId, deletedAt: null },
+        include: { thread: true },
+      });
+      if (!msg || !msg.thread.studentId) {
+        throw new ApiException(HttpStatus.NOT_FOUND, 'NOT_FOUND', 'Message not found.');
+      }
+      const guard = await tx.guardianship.findFirst({
+        where: {
+          studentId: msg.thread.studentId,
+          guardianId: ctx.userId,
+          canView: true,
+        },
+      });
+      if (!guard) {
+        throw new ApiException(HttpStatus.FORBIDDEN, 'FORBIDDEN_ROLE', 'Access denied.');
+      }
+
+      await tx.messageReaction.deleteMany({
+        where: { messageId, userId: ctx.userId },
+      });
+
+      return { branchId: msg.branchId, threadId: msg.threadId };
+    });
+
+    this.realtime.emit('chat.message', ctx.orgId, result.branchId, {
+      thread_id: result.threadId,
+      message_id: messageId,
     });
   }
 

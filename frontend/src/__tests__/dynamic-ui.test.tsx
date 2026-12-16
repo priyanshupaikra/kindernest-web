@@ -78,7 +78,7 @@ describe('Dynamic Frontend UI & Auth Tests', () => {
     expect(document.documentElement.classList.contains('dark')).toBe(false);
   });
 
-  it('LoginPage toggles between Teacher / Staff and Parent placeholders and routes dynamically', async () => {
+  it('LoginPage signs in without role toggle and routes dynamically', async () => {
     Object.defineProperty(window, 'matchMedia', {
       writable: true,
       value: vi.fn().mockImplementation(() => ({
@@ -94,11 +94,13 @@ describe('Dynamic Frontend UI & Auth Tests', () => {
       </Providers>,
     );
 
-    const emailInput = screen.getByPlaceholderText('teacher@xorbay.com') as HTMLInputElement;
-    expect(emailInput).toBeTruthy();
+    expect(
+      screen.getByRole('link', { name: 'Contact Us / Support (opens in a new tab)' }).getAttribute('href'),
+    ).toBe('https://xorbay.com/contact/');
 
-    fireEvent.click(screen.getByText('Parent'));
-    expect(screen.getByPlaceholderText('parent@gmail.com')).toBeTruthy();
+    fireEvent.click(screen.getByRole('button', { name: /Sign in with Email/i }));
+    const emailInput = screen.getByPlaceholderText('Email address') as HTMLInputElement;
+    expect(emailInput).toBeTruthy();
 
     const randomRole: PortalRole = 'PARENT';
     const token = makeFakeJwt({
@@ -123,7 +125,7 @@ describe('Dynamic Frontend UI & Auth Tests', () => {
       );
     });
 
-    fireEvent.change(screen.getByPlaceholderText('parent@gmail.com'), {
+    fireEvent.change(screen.getByPlaceholderText('Email address'), {
       target: { value: `parent-${Math.floor(Math.random() * 1000)}@gmail.com` },
     });
     fireEvent.change(screen.getByPlaceholderText('Password'), {

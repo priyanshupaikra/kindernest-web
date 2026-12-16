@@ -36,6 +36,10 @@ import {
 } from './family.schemas';
 import { FamilyService } from './family.service';
 
+const FamilyReactionSchema = z.object({
+  emoji: z.string().trim().min(1).max(16),
+});
+
 @Controller('family')
 @Roles('PARENT', 'HQ_SUPER_ADMIN', 'BRANCH_ADMIN')
 export class FamilyController {
@@ -48,6 +52,23 @@ export class FamilyController {
     @Query('limit') limit?: string,
   ) {
     return this.familyService.getFeed(ctx, cursor, Number(limit) || 20);
+  }
+
+  @Put('feed/:id/reaction')
+  @HttpCode(HttpStatus.OK)
+  setFeedReaction(
+    @Tenant() ctx: TenantContext,
+    @Param('id') id: string,
+    @Body(new ZodValidationPipe(FamilyReactionSchema))
+    body: ReturnType<typeof FamilyReactionSchema.parse>,
+  ) {
+    return this.familyService.setFeedReaction(ctx, id, body.emoji);
+  }
+
+  @Delete('feed/:id/reaction')
+  @HttpCode(HttpStatus.NO_CONTENT)
+  async removeFeedReaction(@Tenant() ctx: TenantContext, @Param('id') id: string) {
+    await this.familyService.removeFeedReaction(ctx, id);
   }
 
   @Get('status')
@@ -281,6 +302,23 @@ export class FamilyController {
   @HttpCode(HttpStatus.NO_CONTENT)
   async deleteMessage(@Tenant() ctx: TenantContext, @Param('id') id: string) {
     await this.familyService.deleteOwnMessage(ctx, id);
+  }
+
+  @Put('messages/:id/reaction')
+  @HttpCode(HttpStatus.OK)
+  setMessageReaction(
+    @Tenant() ctx: TenantContext,
+    @Param('id') id: string,
+    @Body(new ZodValidationPipe(FamilyReactionSchema))
+    body: ReturnType<typeof FamilyReactionSchema.parse>,
+  ) {
+    return this.familyService.setMessageReaction(ctx, id, body.emoji);
+  }
+
+  @Delete('messages/:id/reaction')
+  @HttpCode(HttpStatus.NO_CONTENT)
+  async removeMessageReaction(@Tenant() ctx: TenantContext, @Param('id') id: string) {
+    await this.familyService.removeMessageReaction(ctx, id);
   }
 
   @Get('achievements')

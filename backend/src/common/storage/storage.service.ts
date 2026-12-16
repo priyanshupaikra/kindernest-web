@@ -74,6 +74,23 @@ export class StorageService {
     return getSignedUrl(this.client, command, { expiresIn: ttlSeconds });
   }
 
+  async refreshUrlIfManaged(rawUrl: unknown, ttlSeconds = 900): Promise<string> {
+    if (typeof rawUrl !== 'string' || !rawUrl.trim()) return '';
+    const trimmed = rawUrl.trim();
+    const orgIdx = trimmed.indexOf('/orgs/');
+    if (
+      orgIdx !== -1 &&
+      (trimmed.includes('X-Amz-Signature') || trimmed.includes('r2.cloudflarestorage.com'))
+    ) {
+      const afterSlash = trimmed.slice(orgIdx + 1);
+      const s3Key = afterSlash.split('?')[0];
+      if (s3Key) {
+        return this.getSignedDownloadUrl(decodeURIComponent(s3Key), ttlSeconds);
+      }
+    }
+    return trimmed;
+  }
+
   async headObject(
     key: string,
   ): Promise<{ exists: boolean; contentLength?: number; contentType?: string }> {

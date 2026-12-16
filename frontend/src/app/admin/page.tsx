@@ -6,7 +6,7 @@ import { useRouter } from 'next/navigation';
 import React, { useEffect, useState } from 'react';
 import { Icon } from '../../components/Icon';
 import { NotebookShell, StudioAction } from '../../components/NotebookShell';
-import { apiFetch, getSession, uploadMediaFile } from '../../lib/api';
+import { apiFetch, getSession, setSession, uploadMediaFile, type PortalRole } from '../../lib/api';
 import { openCashfreeCheckout } from '../../lib/cashfree';
 import { openRazorpayCheckout } from '../../lib/razorpay';
 
@@ -234,6 +234,36 @@ export default function AdminPortalPage() {
   const [roomStudentSearch, setRoomStudentSearch] = useState('');
   const [openRoomMenuId, setOpenRoomMenuId] = useState<string | null>(null);
   const [openParentMenuId, setOpenParentMenuId] = useState<string | null>(null);
+  const [deleteParentModal, setDeleteParentModal] = useState<{
+    studentId: string;
+    studentName: string;
+    parents: Array<{
+      guardianship_id: string;
+      full_name: string;
+      relation: string;
+      email?: string | null;
+      phone?: string | null;
+    }>;
+  } | null>(null);
+
+  useEffect(() => {
+    if (!openParentMenuId) return;
+    const handlePointerDown = (e: MouseEvent) => {
+      const target = e.target as HTMLElement | null;
+      if (target && !target.closest('[data-parent-menu]')) {
+        setOpenParentMenuId(null);
+      }
+    };
+    const handleKeyDown = (e: KeyboardEvent) => {
+      if (e.key === 'Escape') setOpenParentMenuId(null);
+    };
+    document.addEventListener('mousedown', handlePointerDown);
+    document.addEventListener('keydown', handleKeyDown);
+    return () => {
+      document.removeEventListener('mousedown', handlePointerDown);
+      document.removeEventListener('keydown', handleKeyDown);
+    };
+  }, [openParentMenuId]);
   const [editingParent, setEditingParent] = useState<{
     guardianship_id: string;
     full_name: string;
@@ -401,7 +431,7 @@ export default function AdminPortalPage() {
           orderId: order.order_id,
           amountMinor: order.amount_minor,
           currency: order.currency,
-          title: 'Xorbay Play School',
+          title: 'Kindernest',
           description: `Fee payment for ${studentLabel}`,
           prefillName: parentName,
           prefillEmail: parentEmail,
@@ -1117,7 +1147,7 @@ export default function AdminPortalPage() {
     { id: 'students', label: 'Students', count: studentsList.length },
     { id: 'parents', label: 'Parents', count: studentsList.reduce((acc, s) => acc + s.parents.length, 0) },
     { id: 'rooms', label: 'Classes', count: roomsList.length },
-    { id: 'workforce', label: 'Teachers & Staff', count: staffList.length },
+    { id: 'workforce', label: 'Teachers', count: staffList.length },
     { id: 'programs', label: 'Programs', count: roomsList.length },
     { id: 'calendar', label: 'Calendar' },
     { id: 'schedules', label: 'Schedules', badge: 'Plus' },
@@ -1129,7 +1159,7 @@ export default function AdminPortalPage() {
     { id: 'broadcast', label: 'Messaging', icon: 'chat_bubble_outline' },
     { id: 'billing', label: 'Fee Collect', icon: 'payments', count: invoices.length },
     { id: 'expenses', label: 'Expenses', icon: 'account_balance_wallet', badge: 'Plus' },
-    { id: 'workforce', label: 'Teachers & Staff', icon: 'badge', count: staffList.length },
+    { id: 'workforce', label: 'Teachers', icon: 'badge', count: staffList.length },
     { id: 'learning', label: 'Learning', icon: 'menu_book', badge: 'Plus' },
     { id: 'paperwork', label: 'Paperwork', icon: 'folder_open', badge: 'Plus' },
     { id: 'enrollment', label: 'Enrollment', icon: 'assignment_ind' },
@@ -1166,6 +1196,7 @@ export default function AdminPortalPage() {
       searchPlaceholder="Search rooms, students, or invoices..."
       searchValue={search}
       onSearchChange={setSearch}
+      flush={tab === 'broadcast'}
       leftTitle="Menu"
       leftCollapsedItems={[
         { id: 'new-inquiry', label: 'New Inquiry', icon: 'add', onClick: () => setModal('inquiry') },
@@ -1905,7 +1936,7 @@ export default function AdminPortalPage() {
               className="stat-card-gradient-green flex items-center justify-between rounded-3xl border border-gemini-border p-5 text-left transition hover:border-gemini-primary"
             >
               <div>
-                <div className="text-xs font-semibold text-gemini-muted">Teachers &amp; Staff</div>
+                <div className="text-xs font-semibold text-gemini-muted">Teachers</div>
                 <div className="mt-1.5 font-mono text-3xl font-bold text-gemini-text">
                   {staffList.length}
                 </div>
@@ -2140,7 +2171,7 @@ export default function AdminPortalPage() {
                 <p className="text-xs text-gemini-muted">
                   School:{' '}
                   <span className="font-medium text-gemini-text">
-                    {settingsQuery.data?.school_name || 'Xorbay Play'}
+                    {settingsQuery.data?.school_name || 'Kindernest'}
                     {settingsQuery.data?.branch_name ? ` (${settingsQuery.data.branch_name})` : ''}
                   </span>{' '}
                   · Class / Room:{' '}
@@ -2201,7 +2232,7 @@ export default function AdminPortalPage() {
                     <div>
                       <label className="mb-1 block text-xs text-gemini-muted">Play School</label>
                       <div className="w-full rounded-2xl border border-gemini-border bg-gemini-surface px-3 py-2 text-sm font-medium text-gemini-text">
-                        {settingsQuery.data?.school_name || 'Xorbay Play'}
+                        {settingsQuery.data?.school_name || 'Kindernest'}
                         {settingsQuery.data?.branch_name ? ` · ${settingsQuery.data.branch_name}` : ''}
                       </div>
                     </div>
@@ -2417,7 +2448,7 @@ export default function AdminPortalPage() {
                             {p.approved_by_admin ? 'Confirmed' : 'Pending'}
                           </div>
                         </div>
-                        <div className="relative">
+                        <div className="relative" data-parent-menu>
                           <button
                             type="button"
                             onClick={() =>
@@ -3192,7 +3223,7 @@ export default function AdminPortalPage() {
         <div className="space-y-4">
           <div className="flex flex-wrap items-center justify-between gap-3">
             <div>
-              <h1 className="google-sans-flex text-2xl font-normal">Teachers &amp; Staff</h1>
+              <h1 className="google-sans-flex text-2xl font-normal">Teachers</h1>
               <p className="text-xs text-gemini-muted">
                 Manage teachers, assign classes, and generate login passwords.
               </p>
@@ -3203,11 +3234,89 @@ export default function AdminPortalPage() {
               className="inline-flex items-center gap-1.5 rounded-full bg-gemini-pill px-4 py-2 text-sm font-medium text-gemini-pillText"
             >
               <Icon name="person_add" size={18} />
-              <span>Add Teacher / Staff</span>
+              <span>Add Teacher</span>
             </button>
           </div>
 
-          {generatedStaffCreds && (
+          {deleteParentModal && (
+        <div
+          className="fixed inset-0 z-50 flex items-center justify-center bg-black/40 p-4"
+          onClick={() => setDeleteParentModal(null)}
+        >
+          <div
+            className="w-full max-w-md rounded-3xl border border-gemini-border bg-gemini-elevated p-6 shadow-xl"
+            onClick={(e) => e.stopPropagation()}
+          >
+            <div className="flex items-start justify-between gap-3">
+              <div>
+                <h3 className="text-base font-semibold text-gemini-text">
+                  Remove Parent
+                </h3>
+                <p className="mt-1 text-xs text-gemini-muted">
+                  Choose which parent to delete for{' '}
+                  <span className="font-medium text-gemini-text">
+                    {deleteParentModal.studentName}
+                  </span>
+                  .
+                </p>
+              </div>
+              <button
+                type="button"
+                onClick={() => setDeleteParentModal(null)}
+                aria-label="Close"
+                className="flex h-8 w-8 items-center justify-center rounded-full text-gemini-muted hover:bg-gemini-hover"
+              >
+                <Icon name="close" size={18} />
+              </button>
+            </div>
+
+            <div className="mt-4 space-y-2">
+              {deleteParentModal.parents.map((p) => (
+                <button
+                  key={p.guardianship_id}
+                  type="button"
+                  onClick={() => {
+                    const studentId = deleteParentModal.studentId;
+                    setDeleteParentModal(null);
+                    handleUnlinkParent(studentId, p.guardianship_id);
+                  }}
+                  className="flex w-full items-center justify-between gap-3 rounded-2xl border border-gemini-border bg-gemini-surfaceAlt px-4 py-3 text-left transition hover:border-allergy hover:bg-red-50/40 dark:hover:bg-red-950/20"
+                >
+                  <div className="min-w-0">
+                    <div className="flex items-center gap-2">
+                      <span className="text-sm font-medium text-gemini-text">
+                        {p.full_name}
+                      </span>
+                      <span className="rounded-full bg-gemini-surface px-2 py-0.5 text-[11px] font-medium text-gemini-muted">
+                        {formatLabel(p.relation)}
+                      </span>
+                    </div>
+                    <div className="mt-0.5 truncate text-xs text-gemini-muted">
+                      {[p.email, p.phone].filter(Boolean).join(' · ') || 'No contact info'}
+                    </div>
+                  </div>
+                  <span className="inline-flex shrink-0 items-center gap-1 rounded-full bg-red-50 px-3 py-1 text-xs font-medium text-allergy dark:bg-red-950/40">
+                    <Icon name="delete" size={14} />
+                    <span>Delete</span>
+                  </span>
+                </button>
+              ))}
+            </div>
+
+            <div className="mt-5 flex justify-end">
+              <button
+                type="button"
+                onClick={() => setDeleteParentModal(null)}
+                className="rounded-full border border-gemini-border bg-gemini-surface px-4 py-2 text-xs font-medium text-gemini-text hover:bg-gemini-hover"
+              >
+                Cancel
+              </button>
+            </div>
+          </div>
+        </div>
+      )}
+
+      {generatedStaffCreds && (
             <div className="flex flex-wrap items-center justify-between gap-3 rounded-3xl border border-emerald-500/40 bg-emerald-500/10 p-4 text-sm">
               <div>
                 <div className="font-semibold text-emerald-700 dark:text-emerald-300">
@@ -3256,25 +3365,25 @@ export default function AdminPortalPage() {
               .map((st) => (
                 <div
                   key={st.id}
-                  className="flex flex-wrap items-center justify-between gap-3 rounded-3xl border border-gemini-border bg-gemini-surfaceAlt p-4"
+                  className="flex flex-col gap-3 rounded-3xl border border-gemini-border bg-gemini-surfaceAlt p-4"
                 >
-                  <div>
-                    <div className="flex items-center gap-2">
-                      <span className="font-medium">{st.full_name}</span>
-                      <span className="rounded-full bg-gemini-pill px-2.5 py-0.5 text-[11px] font-medium text-gemini-pillText">
-                        {formatLabel(st.role)}
-                      </span>
+                  <div className="flex items-start justify-between gap-3">
+                    <div className="min-w-0">
+                      <div className="flex items-center gap-2">
+                        <span className="font-medium">{st.full_name}</span>
+                        <span className="rounded-full bg-gemini-pill px-2.5 py-0.5 text-[11px] font-medium text-gemini-pillText">
+                          {formatLabel(st.role)}
+                        </span>
+                      </div>
+                      <div className="mt-0.5 text-xs text-gemini-muted">
+                        {st.email ?? 'No email'} ·{' '}
+                        {st.assigned_rooms.length > 0
+                          ? st.assigned_rooms
+                              .map((r) => `${r.name}${r.classCode ? ` (${r.classCode})` : ''}`)
+                              .join(', ')
+                          : 'All Classes'}
+                      </div>
                     </div>
-                    <div className="mt-0.5 text-xs text-gemini-muted">
-                      {st.email ?? 'No email'} ·{' '}
-                      {st.assigned_rooms.length > 0
-                        ? st.assigned_rooms
-                            .map((r) => `${r.name}${r.classCode ? ` (${r.classCode})` : ''}`)
-                            .join(', ')
-                        : 'All Classes'}
-                    </div>
-                  </div>
-                  <div className="flex flex-wrap items-center gap-2">
                     <button
                       type="button"
                       onClick={() =>
@@ -3287,11 +3396,54 @@ export default function AdminPortalPage() {
                           assigned_room_ids: st.assigned_rooms.map((r) => r.id),
                         })
                       }
-                      className="inline-flex items-center gap-1 rounded-full border border-gemini-border bg-gemini-surface px-3 py-1.5 text-xs font-medium hover:bg-gemini-hover"
+                      className="inline-flex shrink-0 items-center gap-1 rounded-full border border-gemini-border bg-gemini-surface px-3 py-1.5 text-xs font-medium hover:bg-gemini-hover"
                     >
                       <Icon name="edit" size={14} />
                       <span>Edit</span>
                     </button>
+                  </div>
+                  <div className="flex flex-wrap items-center gap-2">
+                    {(st.role === 'TEACHER' || st.role === 'STAFF') && (
+                      <button
+                        type="button"
+                        onClick={async () => {
+                          try {
+                            const res = await apiFetch<{
+                              access_token: string;
+                              org_id: string;
+                              branch_id: string;
+                              user_id: string;
+                              full_name: string;
+                              role: PortalRole;
+                            }>(`/staff/${st.id}/enter`, {
+                              method: 'POST',
+                              roleOverride: 'BRANCH_ADMIN',
+                            });
+                            const admin = getSession();
+                            window.localStorage.setItem(
+                              'xorbay_return_session',
+                              JSON.stringify({ ...admin, returnTo: '/admin' }),
+                            );
+                            setSession({
+                              token: res.access_token,
+                              refreshToken: undefined,
+                              orgId: res.org_id,
+                              branchId: res.branch_id,
+                              userId: res.user_id,
+                              fullName: res.full_name,
+                              role: res.role,
+                            });
+                            router.push('/teacher');
+                          } catch (err) {
+                            notify(err instanceof Error ? err.message : 'Could not enter teacher dashboard.');
+                          }
+                        }}
+                        className="inline-flex items-center gap-1 rounded-full bg-gemini-pill px-3 py-1.5 text-xs font-medium text-gemini-pillText hover:opacity-90"
+                      >
+                        <Icon name="login" size={14} />
+                        <span>Enter Dashboard</span>
+                      </button>
+                    )}
                     <button
                       type="button"
                       onClick={async () => {
@@ -3321,7 +3473,7 @@ export default function AdminPortalPage() {
               ))}
             {staffList.length === 0 && (
               <div className="rounded-3xl border border-gemini-border bg-gemini-surfaceAlt p-6 text-center text-xs text-gemini-muted">
-                No teachers or staff added yet. Click &quot;Add Teacher / Staff&quot; to add one.
+                No teachers added yet. Click &quot;Add Teacher&quot; to add one.
               </div>
             )}
           </div>
@@ -3329,12 +3481,12 @@ export default function AdminPortalPage() {
       )}
 
       {tab === 'broadcast' && (
-        <div className="space-y-4">
-          <div className="flex flex-wrap items-center justify-between gap-3">
+        <div className="flex min-h-0 flex-1 flex-col">
+          <div className="flex flex-wrap items-center justify-between gap-3 px-4 py-4 sm:px-6">
             <div>
               <h1 className="google-sans-flex text-2xl font-normal">Messaging</h1>
               <p className="text-xs text-gemini-muted">
-                Chat directly with Parents or Teachers &amp; Staff.
+                Chat directly with Parents or Teachers.
               </p>
             </div>
             <div className="flex gap-1.5 rounded-full bg-gemini-surface p-1">
@@ -3358,12 +3510,12 @@ export default function AdminPortalPage() {
                     : 'text-gemini-muted hover:text-gemini-text'
                 }`}
               >
-                Teacher &amp; Staff
+                Teacher
               </button>
             </div>
           </div>
 
-          <div className="flex h-[calc(100vh-14rem)] min-h-[460px] overflow-hidden rounded-3xl border border-gemini-border">
+          <div className="flex min-h-0 flex-1 overflow-hidden border-t border-gemini-border">
             <StaffChatInbox
               mode="ADMIN"
               channel={adminMsgTab === 'parent' ? 'PARENT' : 'STAFF'}
@@ -3408,112 +3560,177 @@ export default function AdminPortalPage() {
               </thead>
               <tbody className="divide-y divide-gemini-border">
                 {studentsList
-                  .flatMap((s) =>
-                    s.parents.map((p) => ({
-                      ...p,
+                  .filter((s) => s.parents.length > 0)
+                  .map((s) => {
+                    const relationRank = (rel?: string) =>
+                      rel === 'FATHER' ? 0 : rel === 'MOTHER' ? 1 : 2;
+                    const sortedParents = [...s.parents].sort(
+                      (a, b) => relationRank(a.relation) - relationRank(b.relation),
+                    );
+                    return {
                       studentObj: s,
                       studentName: `${s.first_name} ${s.last_name}`,
                       studentCode: s.student_code,
                       roomName: s.room?.name ?? 'Unassigned',
-                    })),
-                  )
-                  .filter(
-                    (p) =>
-                      p.full_name.toLowerCase().includes(search.toLowerCase()) ||
-                      p.studentName.toLowerCase().includes(search.toLowerCase()) ||
-                      (p.email ?? '').toLowerCase().includes(search.toLowerCase()) ||
-                      (p.phone ?? '').includes(search),
-                  )
-                  .map((p) => (
+                      parents: sortedParents,
+                    };
+                  })
+                  .filter((row) => {
+                    const q = search.trim().toLowerCase();
+                    if (!q) return true;
+                    return (
+                      row.studentName.toLowerCase().includes(q) ||
+                      (row.studentCode ?? '').toLowerCase().includes(q) ||
+                      row.parents.some(
+                        (p) =>
+                          p.full_name.toLowerCase().includes(q) ||
+                          (p.email ?? '').toLowerCase().includes(q) ||
+                          (p.phone ?? '').includes(search.trim()),
+                      )
+                    );
+                  })
+                  .map((row) => (
                     <tr
-                      key={p.guardianship_id}
+                      key={row.studentObj.id}
                       onClick={() => {
                         setTab('students');
-                        openStudentPanel(p.studentObj);
+                        openStudentPanel(row.studentObj);
                       }}
                       className="cursor-pointer transition hover:bg-gemini-hover/60"
                     >
                       <td className="px-4 py-3.5 whitespace-nowrap">
-                        <div className="font-medium hover:text-gemini-primary">{p.full_name}</div>
-                        <div className="text-xs text-gemini-muted">{formatLabel(p.relation)}</div>
+                        <div className="space-y-1.5">
+                          {row.parents.map((p) => (
+                            <div key={p.guardianship_id}>
+                              <div className="font-medium hover:text-gemini-primary">
+                                {p.full_name}
+                              </div>
+                              <div className="text-xs text-gemini-muted">
+                                {formatLabel(p.relation)}
+                              </div>
+                            </div>
+                          ))}
+                        </div>
                       </td>
                       <td className="px-4 py-3.5 text-xs whitespace-nowrap">
-                        <div className="font-medium">{p.studentName}</div>
+                        <div className="font-medium">{row.studentName}</div>
                         <div className="text-gemini-muted">
-                          {p.studentCode ? `${p.studentCode} · ` : ''}
-                          {p.roomName}
+                          {row.studentCode ? `${row.studentCode} · ` : ''}
+                          {row.roomName}
                         </div>
                       </td>
                       <td className="px-4 py-3.5 text-xs text-gemini-muted">
-                        <div>{p.email ?? 'No email'}</div>
-                        {p.phone && <div className="font-mono">{p.phone}</div>}
+                        <div className="space-y-1.5">
+                          {row.parents.map((p) => (
+                            <div key={p.guardianship_id}>
+                              <div>
+                                {row.parents.length > 1 ? `${formatLabel(p.relation)}: ` : ''}
+                                {p.email ?? 'No email'}
+                              </div>
+                              {p.phone && <div className="font-mono">{p.phone}</div>}
+                            </div>
+                          ))}
+                        </div>
                       </td>
                       <td className="px-3 py-3.5 text-right" onClick={(e) => e.stopPropagation()}>
-                        <div className="relative inline-block text-left">
+                        <div className="relative inline-block text-left" data-parent-menu>
                           <button
                             type="button"
                             onClick={() =>
                               setOpenParentMenuId((cur) =>
-                                cur === `list-${p.guardianship_id}` ? null : `list-${p.guardianship_id}`,
+                                cur === `list-${row.studentObj.id}`
+                                  ? null
+                                  : `list-${row.studentObj.id}`,
                               )
                             }
-                            aria-label={`Options for ${p.full_name}`}
+                            aria-label={`Options for ${row.studentName} parents`}
                             className="flex h-8 w-8 items-center justify-center rounded-full text-gemini-muted hover:bg-gemini-hover"
                           >
                             <Icon name="more_vert" size={18} />
                           </button>
-                          {openParentMenuId === `list-${p.guardianship_id}` && (
-                            <div className="absolute right-0 z-20 mt-1 w-44 rounded-2xl border border-gemini-border bg-gemini-elevated p-1.5 shadow-lg">
+                          {openParentMenuId === `list-${row.studentObj.id}` && (
+                            <div className="absolute right-0 z-20 mt-1 w-48 rounded-2xl border border-gemini-border bg-gemini-elevated p-1.5 shadow-lg">
                               <button
                                 type="button"
                                 onClick={() => {
                                   setOpenParentMenuId(null);
                                   setTab('students');
-                                  openStudentPanel(p.studentObj);
+                                  openStudentPanel(row.studentObj);
                                 }}
                                 className="flex w-full items-center gap-2 rounded-xl px-3 py-2 text-left text-xs hover:bg-gemini-hover"
                               >
                                 <Icon name="person" size={15} />
                                 <span>View Student</span>
                               </button>
-                              <button
-                                type="button"
-                                onClick={() => {
-                                  setOpenParentMenuId(null);
-                                  setTab('students');
-                                  openStudentPanel(p.studentObj);
-                                  setStudentSection('parents');
-                                  setEditingParent({
-                                    guardianship_id: p.guardianship_id,
-                                    full_name: p.full_name,
-                                    email: p.email ?? '',
-                                    phone: p.phone ?? '',
-                                    relation: (p.relation as 'FATHER' | 'MOTHER' | 'GUARDIAN') || 'GUARDIAN',
-                                  });
-                                }}
-                                className="flex w-full items-center gap-2 rounded-xl px-3 py-2 text-left text-xs hover:bg-gemini-hover"
-                              >
-                                <Icon name="edit" size={15} />
-                                <span>Edit Number / Email</span>
-                              </button>
-                              {!p.approved_by_admin && (
+                              {row.parents.map((p) => (
                                 <button
+                                  key={`edit-${p.guardianship_id}`}
                                   type="button"
                                   onClick={() => {
                                     setOpenParentMenuId(null);
-                                    handleGuardianDecision(p.guardianship_id, true);
+                                    setTab('students');
+                                    openStudentPanel(row.studentObj);
+                                    setStudentSection('parents');
+                                    setEditingParent({
+                                      guardianship_id: p.guardianship_id,
+                                      full_name: p.full_name,
+                                      email: p.email ?? '',
+                                      phone: p.phone ?? '',
+                                      relation:
+                                        (p.relation as 'FATHER' | 'MOTHER' | 'GUARDIAN') ||
+                                        'GUARDIAN',
+                                    });
                                   }}
                                   className="flex w-full items-center gap-2 rounded-xl px-3 py-2 text-left text-xs hover:bg-gemini-hover"
                                 >
-                                  <Icon name="verified_user" size={15} className="text-emerald-600" />
-                                  <span>Verify Parent</span>
+                                  <Icon name="edit" size={15} />
+                                  <span>
+                                    {row.parents.length > 1
+                                      ? `Edit ${formatLabel(p.relation)}`
+                                      : 'Edit Number / Email'}
+                                  </span>
                                 </button>
-                              )}
+                              ))}
+                              {row.parents
+                                .filter((p) => !p.approved_by_admin)
+                                .map((p) => (
+                                  <button
+                                    key={`verify-${p.guardianship_id}`}
+                                    type="button"
+                                    onClick={() => {
+                                      setOpenParentMenuId(null);
+                                      handleGuardianDecision(p.guardianship_id, true);
+                                    }}
+                                    className="flex w-full items-center gap-2 rounded-xl px-3 py-2 text-left text-xs hover:bg-gemini-hover"
+                                  >
+                                    <Icon
+                                      name="verified_user"
+                                      size={15}
+                                      className="text-emerald-600"
+                                    />
+                                    <span>
+                                      {row.parents.length > 1
+                                        ? `Verify ${formatLabel(p.relation)}`
+                                        : 'Verify Parent'}
+                                    </span>
+                                  </button>
+                                ))}
                               <button
                                 type="button"
                                 onClick={() => {
                                   setOpenParentMenuId(null);
-                                  handleUnlinkParent(p.studentObj.id, p.guardianship_id);
+                                  if (row.parents.length === 1) {
+                                    handleUnlinkParent(
+                                      row.studentObj.id,
+                                      row.parents[0].guardianship_id,
+                                    );
+                                  } else {
+                                    setDeleteParentModal({
+                                      studentId: row.studentObj.id,
+                                      studentName: row.studentName,
+                                      parents: row.parents,
+                                    });
+                                  }
                                 }}
                                 className="flex w-full items-center gap-2 rounded-xl px-3 py-2 text-left text-xs text-allergy hover:bg-gemini-hover"
                               >
@@ -5075,7 +5292,7 @@ export default function AdminPortalPage() {
         <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/40 p-4">
           <form onSubmit={handleAddStaff} className="max-h-[90vh] w-full max-w-md overflow-y-auto rounded-4xl bg-gemini-elevated p-6 shadow-xl">
             <div className="flex items-center justify-between">
-              <h3 className="text-lg font-medium">Add Teacher / Staff</h3>
+              <h3 className="text-lg font-medium">Add Teacher</h3>
               <button type="button" onClick={() => setModal(null)} className="flex h-9 w-9 items-center justify-center rounded-full bg-gemini-surface">
                 <Icon name="close" size={18} />
               </button>
@@ -5183,7 +5400,7 @@ export default function AdminPortalPage() {
                 });
                 await staffQuery.refetch();
                 setEditingStaff(null);
-                notify('Teacher / Staff details updated.');
+                notify('Teacher details updated.');
               } catch (err) {
                 notify(err instanceof Error ? err.message : 'Could not update staff details.');
               } finally {
@@ -5193,7 +5410,7 @@ export default function AdminPortalPage() {
             className="max-h-[90vh] w-full max-w-md overflow-y-auto rounded-4xl bg-gemini-elevated p-6 shadow-xl"
           >
             <div className="flex items-center justify-between">
-              <h3 className="text-lg font-medium">Edit Teacher / Staff</h3>
+              <h3 className="text-lg font-medium">Edit Teacher</h3>
               <button
                 type="button"
                 onClick={() => setEditingStaff(null)}

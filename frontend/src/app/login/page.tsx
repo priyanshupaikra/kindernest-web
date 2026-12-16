@@ -23,15 +23,17 @@ function decodeJwtPayload(token: string): {
 export default function LoginPage() {
   const router = useRouter();
   const { dark, toggleDark } = useTheme();
-  const [mode, setMode] = useState<'ADMIN' | 'TEACHER_STAFF' | 'PARENT'>('TEACHER_STAFF');
+  const [tab, setTab] = useState<'SIGN_IN' | 'REGISTER'>('SIGN_IN');
+  const [signInMethod, setSignInMethod] = useState<'CHOICE' | 'EMAIL' | 'OTP'>('CHOICE');
+
+  // Email login state
   const [email, setEmail] = useState('');
   const [password, setPassword] = useState('');
   const [showPassword, setShowPassword] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [loading, setLoading] = useState(false);
 
-  // OTP Login state
-  const [otpOpen, setOtpOpen] = useState(false);
+  // OTP login state
   const [phone, setPhone] = useState('');
   const [otpCode, setOtpCode] = useState('');
   const [otpSent, setOtpSent] = useState(false);
@@ -128,8 +130,15 @@ export default function LoginPage() {
     }
   };
 
+  const switchTab = (nextTab: 'SIGN_IN' | 'REGISTER') => {
+    setTab(nextTab);
+    setSignInMethod('CHOICE');
+    setError(null);
+    setOtpInfo(null);
+  };
+
   return (
-    <div className="relative flex min-h-screen flex-col items-center justify-center bg-gemini-bg p-4 text-gemini-text">
+    <div className="relative flex min-h-screen flex-col items-center justify-center bg-gemini-bg px-4 py-8 text-gemini-text">
       <button
         type="button"
         onClick={toggleDark}
@@ -139,169 +148,59 @@ export default function LoginPage() {
         <Icon name={dark ? 'light_mode' : 'dark_mode'} size={20} />
       </button>
 
-      {!otpOpen ? (
-      <div className="w-full max-w-md rounded-4xl border border-gemini-border bg-gemini-surfaceAlt p-6 sm:p-8">
-        <div className="flex items-center gap-3">
-          <span className="flex h-10 w-10 items-center justify-center rounded-full bg-gemini-surface">
-            <Icon name="graphic_eq" className="text-gemini-primary" size={22} />
-          </span>
-          <div>
-            <h1 className="google-sans-flex text-xl font-medium">Xorbay Play</h1>
-            <p className="text-xs text-gemini-muted">Sign in to your account</p>
+      {/* Clean centered container without card box, height adjusts dynamically */}
+      <div className="flex w-full max-w-[380px] flex-col">
+        <div>
+          {/* Centered Logo + Welcome! */}
+          <div className="flex flex-col items-center text-center">
+            <div className="flex items-center gap-3">
+              <img
+                src="/icons/app_icon.png"
+                alt="Kindernest"
+                className="h-14 w-14 rounded-2xl object-contain"
+              />
+              <span className="google-sans-flex text-3xl font-bold tracking-tight text-gemini-primary">
+                Kindernest
+              </span>
+            </div>
+            <h1 className="google-sans-flex mt-5 text-2xl font-bold tracking-tight text-gemini-text">
+              Welcome!
+            </h1>
           </div>
-        </div>
 
-        {/* 3-Option Toggle: Admin | Teacher / Staff | Parent */}
-        <div className="mt-5 grid grid-cols-3 gap-1 rounded-full bg-gemini-surface p-1">
-          <button
-            type="button"
-            onClick={() => {
-              setMode('ADMIN');
-              setOtpOpen(false);
-              setError(null);
-              setOtpInfo(null);
-            }}
-            className={`flex min-h-[40px] items-center justify-center gap-1.5 rounded-full px-2 text-xs font-medium transition ${
-              mode === 'ADMIN'
-                ? 'bg-gemini-pill text-gemini-pillText shadow-sm'
-                : 'text-gemini-muted hover:text-gemini-text'
-            }`}
-          >
-            <Icon name="admin_panel_settings" size={16} />
-            <span>Admin</span>
-          </button>
-          <button
-            type="button"
-            onClick={() => {
-              setMode('TEACHER_STAFF');
-              setError(null);
-            }}
-            className={`flex min-h-[40px] items-center justify-center gap-1.5 rounded-full px-2 text-xs font-medium transition ${
-              mode === 'TEACHER_STAFF'
-                ? 'bg-gemini-pill text-gemini-pillText shadow-sm'
-                : 'text-gemini-muted hover:text-gemini-text'
-            }`}
-          >
-            <Icon name="school" size={16} />
-            <span>Teacher / Staff</span>
-          </button>
-          <button
-            type="button"
-            onClick={() => {
-              setMode('PARENT');
-              setError(null);
-            }}
-            className={`flex min-h-[40px] items-center justify-center gap-1.5 rounded-full px-2 text-xs font-medium transition ${
-              mode === 'PARENT'
-                ? 'bg-gemini-pill text-gemini-pillText shadow-sm'
-                : 'text-gemini-muted hover:text-gemini-text'
-            }`}
-          >
-            <Icon name="family_restroom" size={16} />
-            <span>Parent</span>
-          </button>
-        </div>
-
-        {error && !otpOpen && (
-          <div className="mt-4 rounded-2xl bg-red-50 px-4 py-2.5 text-xs text-allergy dark:bg-red-950/40">
-            {error}
-          </div>
-        )}
-
-        <form onSubmit={handleLogin} className="mt-4 space-y-3">
-          <input
-            type="email"
-            required
-            placeholder={
-              mode === 'ADMIN'
-                ? 'admin@xorbay.com'
-                : mode === 'TEACHER_STAFF'
-                  ? 'teacher@xorbay.com'
-                  : 'parent@gmail.com'
-            }
-            value={email}
-            onChange={(e) => setEmail(e.target.value)}
-            className="w-full rounded-2xl border border-gemini-border bg-gemini-bg px-4 py-3 text-sm focus:border-gemini-primary focus:outline-none"
-          />
-          <div className="relative">
-            <input
-              type={showPassword ? 'text' : 'password'}
-              required
-              placeholder="Password"
-              value={password}
-              onChange={(e) => setPassword(e.target.value)}
-              className="w-full rounded-2xl border border-gemini-border bg-gemini-bg py-3 pl-4 pr-11 text-sm focus:border-gemini-primary focus:outline-none"
-            />
+          {/* Centered Tabs: Sign In | Register */}
+          <div className="mt-5 flex justify-center border-b border-gemini-border" role="tablist">
             <button
               type="button"
-              onClick={() => setShowPassword((v) => !v)}
-              aria-label={showPassword ? 'Hide password' : 'Show password'}
-              className="absolute right-3 top-1/2 -translate-y-1/2 text-gemini-muted transition hover:text-gemini-text"
+              role="tab"
+              aria-selected={tab === 'SIGN_IN'}
+              onClick={() => switchTab('SIGN_IN')}
+              className={`relative px-5 py-2.5 text-sm font-medium transition ${
+                tab === 'SIGN_IN'
+                  ? 'text-gemini-text'
+                  : 'text-gemini-muted hover:text-gemini-text'
+              }`}
             >
-              <Icon name={showPassword ? 'visibility_off' : 'visibility'} size={18} />
+              Sign In
+              {tab === 'SIGN_IN' && (
+                <span className="absolute bottom-0 left-3 right-3 h-[2px] rounded-full bg-gemini-primary" />
+              )}
             </button>
-          </div>
-          <button
-            type="submit"
-            disabled={loading}
-            className="min-h-[48px] w-full rounded-full bg-gemini-pill text-sm font-medium text-gemini-pillText transition hover:opacity-90 disabled:opacity-60"
-          >
-            {loading && !otpOpen ? 'Signing in...' : 'Sign in'}
-          </button>
-        </form>
-
-        {mode !== 'ADMIN' && (
-          <>
-            {/* Divider */}
-            <div className="my-4 flex items-center gap-3">
-              <div className="h-px flex-1 bg-gemini-border" />
-              <span className="text-xs text-gemini-muted">or</span>
-              <div className="h-px flex-1 bg-gemini-border" />
-            </div>
-
-            {/* Continue with OTP */}
-            <div>
-              <button
-                type="button"
-                onClick={() => {
-                  setOtpOpen(true);
-                  setError(null);
-                  setOtpInfo(null);
-                }}
-                className="flex min-h-[44px] w-full items-center justify-center gap-2 rounded-full border border-gemini-border bg-gemini-bg text-xs font-medium text-gemini-text transition hover:bg-gemini-hover"
-              >
-                <Icon name="sms" size={16} />
-                <span>Continue with OTP</span>
-              </button>
-            </div>
-          </>
-        )}
-      </div>
-      ) : (
-        /* Standalone Login with OTP Card (no overlap) */
-        <div className="w-full max-w-md rounded-4xl border border-gemini-border bg-gemini-surfaceAlt p-6 sm:p-8">
-          <div className="flex items-center justify-between border-b border-gemini-border pb-4">
-            <div className="flex items-center gap-2.5">
-              <div className="flex h-10 w-10 items-center justify-center rounded-2xl bg-gemini-surface text-gemini-primary">
-                <Icon name="sms" size={20} />
-              </div>
-              <div>
-                <h2 className="text-base font-bold text-gemini-text">Login with OTP</h2>
-                <p className="text-xs text-gemini-muted">
-                  {otpSent ? 'Enter the 6-digit code sent to your phone' : 'Enter your registered phone number'}
-                </p>
-              </div>
-            </div>
             <button
               type="button"
-              onClick={() => {
-                setOtpOpen(false);
-                setError(null);
-              }}
-              aria-label="Back to sign in"
-              className="flex h-8 w-8 items-center justify-center rounded-full text-gemini-muted hover:bg-gemini-hover hover:text-gemini-text"
+              role="tab"
+              aria-selected={tab === 'REGISTER'}
+              onClick={() => switchTab('REGISTER')}
+              className={`relative px-5 py-2.5 text-sm font-medium transition ${
+                tab === 'REGISTER'
+                  ? 'text-gemini-text'
+                  : 'text-gemini-muted hover:text-gemini-text'
+              }`}
             >
-              <Icon name="close" size={18} />
+              Register
+              {tab === 'REGISTER' && (
+                <span className="absolute bottom-0 left-3 right-3 h-[2px] rounded-full bg-gemini-primary" />
+              )}
             </button>
           </div>
 
@@ -311,79 +210,192 @@ export default function LoginPage() {
             </div>
           )}
 
-          {otpInfo && (
-            <div className="mt-4 rounded-2xl bg-gemini-pill px-4 py-2.5 text-xs text-gemini-pillText">
-              {otpInfo}
+          {tab === 'SIGN_IN' ? (
+            signInMethod === 'CHOICE' ? (
+              <div className="mt-7 space-y-3">
+                <button
+                  type="button"
+                  onClick={() => {
+                    setSignInMethod('EMAIL');
+                    setError(null);
+                  }}
+                  className="flex min-h-[44px] w-full items-center rounded-full border border-gemini-border bg-gemini-bg px-4 text-sm font-medium text-gemini-text transition hover:bg-gemini-hover"
+                >
+                  <Icon name="email" size={18} className="text-gemini-text" />
+                  <span className="flex-1 text-center pr-[18px]">Sign in with Email</span>
+                </button>
+                <button
+                  type="button"
+                  onClick={() => {
+                    setSignInMethod('OTP');
+                    setError(null);
+                    setOtpInfo(null);
+                  }}
+                  className="flex min-h-[44px] w-full items-center rounded-full border border-gemini-border bg-gemini-bg px-4 text-sm font-medium text-gemini-text transition hover:bg-gemini-hover"
+                >
+                  <Icon name="sms" size={18} className="text-gemini-text" />
+                  <span className="flex-1 text-center pr-[18px]">Sign in with OTP</span>
+                </button>
+              </div>
+            ) : signInMethod === 'EMAIL' ? (
+              <div className="mt-5">
+                <button
+                  type="button"
+                  onClick={() => {
+                    setSignInMethod('CHOICE');
+                    setError(null);
+                  }}
+                  className="mb-3 inline-flex items-center gap-1 text-xs font-medium text-gemini-muted transition hover:text-gemini-text"
+                >
+                  <Icon name="arrow_back" size={14} />
+                  <span>All sign-in options</span>
+                </button>
+                <form onSubmit={handleLogin} className="space-y-3">
+                  <input
+                    type="email"
+                    required
+                    autoFocus
+                    placeholder="Email address"
+                    value={email}
+                    onChange={(e) => setEmail(e.target.value)}
+                    className="w-full rounded-2xl border border-gemini-border bg-gemini-bg px-4 py-3 text-sm focus:border-gemini-primary focus:outline-none"
+                  />
+                  <div className="relative">
+                    <input
+                      type={showPassword ? 'text' : 'password'}
+                      required
+                      placeholder="Password"
+                      value={password}
+                      onChange={(e) => setPassword(e.target.value)}
+                      className="w-full rounded-2xl border border-gemini-border bg-gemini-bg py-3 pl-4 pr-11 text-sm focus:border-gemini-primary focus:outline-none"
+                    />
+                    <button
+                      type="button"
+                      onClick={() => setShowPassword((v) => !v)}
+                      aria-label={showPassword ? 'Hide password' : 'Show password'}
+                      className="absolute right-3 top-1/2 -translate-y-1/2 text-gemini-muted transition hover:text-gemini-text"
+                    >
+                      <Icon name={showPassword ? 'visibility_off' : 'visibility'} size={18} />
+                    </button>
+                  </div>
+                  <button
+                    type="submit"
+                    disabled={loading}
+                    className="min-h-[44px] w-full rounded-full bg-gemini-pill px-4 text-sm font-medium text-gemini-pillText transition hover:opacity-90 disabled:opacity-60"
+                  >
+                    {loading ? 'Signing in...' : 'Sign in'}
+                  </button>
+                </form>
+              </div>
+            ) : (
+              <div className="mt-5">
+                <button
+                  type="button"
+                  onClick={() => {
+                    setSignInMethod('CHOICE');
+                    setError(null);
+                    setOtpInfo(null);
+                  }}
+                  className="mb-3 inline-flex items-center gap-1 text-xs font-medium text-gemini-muted transition hover:text-gemini-text"
+                >
+                  <Icon name="arrow_back" size={14} />
+                  <span>All sign-in options</span>
+                </button>
+
+                {otpInfo && (
+                  <div className="mb-3 rounded-2xl bg-gemini-pill px-4 py-2.5 text-xs text-gemini-pillText">
+                    {otpInfo}
+                  </div>
+                )}
+
+                {!otpSent ? (
+                  <form onSubmit={handleSendOtp} className="space-y-3">
+                    <input
+                      type="tel"
+                      required
+                      autoFocus
+                      placeholder="+91 89447XXXXX"
+                      value={phone}
+                      onChange={(e) => setPhone(e.target.value)}
+                      className="w-full rounded-2xl border border-gemini-border bg-gemini-bg px-4 py-3 font-mono text-sm focus:border-gemini-primary focus:outline-none"
+                    />
+                    <button
+                      type="submit"
+                      disabled={loading}
+                      className="min-h-[44px] w-full rounded-full bg-gemini-pill px-4 text-sm font-medium text-gemini-pillText transition hover:opacity-90 disabled:opacity-60"
+                    >
+                      {loading ? 'Sending...' : 'Send OTP'}
+                    </button>
+                  </form>
+                ) : (
+                  <form onSubmit={handleVerifyOtp} className="space-y-3">
+                    <input
+                      type="text"
+                      required
+                      autoFocus
+                      placeholder="Enter 6-digit OTP"
+                      value={otpCode}
+                      onChange={(e) => setOtpCode(e.target.value)}
+                      className="w-full rounded-2xl border border-gemini-border bg-gemini-bg px-4 py-3 text-center font-mono text-base tracking-widest focus:border-gemini-primary focus:outline-none"
+                    />
+                    <div className="flex gap-2">
+                      <button
+                        type="button"
+                        onClick={() => {
+                          setOtpSent(false);
+                          setOtpCode('');
+                          setOtpInfo(null);
+                          setError(null);
+                        }}
+                        className="min-h-[44px] flex-1 rounded-full border border-gemini-border bg-gemini-bg text-xs font-semibold text-gemini-text hover:bg-gemini-hover"
+                      >
+                        Change Phone
+                      </button>
+                      <button
+                        type="submit"
+                        disabled={loading}
+                        className="min-h-[44px] flex-1 rounded-full bg-gemini-pill text-xs font-semibold text-gemini-pillText transition hover:opacity-90 disabled:opacity-60"
+                      >
+                        {loading ? 'Verifying...' : 'Verify & Sign in'}
+                      </button>
+                    </div>
+                  </form>
+                )}
+              </div>
+            )
+          ) : (
+            <div className="mt-7 space-y-3">
+              <p className="text-center text-xs leading-relaxed text-gemini-muted">
+                Accounts for teachers and parents are created by your school administrator. Want to
+                bring Kindernest to your school?
+              </p>
+              <a
+                href="https://xorbay.com/contact/"
+                target="_blank"
+                rel="noopener noreferrer"
+                className="flex min-h-[44px] w-full items-center rounded-full border border-gemini-border bg-gemini-bg px-4 text-sm font-medium text-gemini-text transition hover:bg-gemini-hover"
+              >
+                <Icon name="support_agent" size={18} className="text-gemini-text" />
+                <span className="flex-1 text-center pr-[18px]">Register with Kindernest</span>
+              </a>
             </div>
           )}
-
-          {!otpSent ? (
-            <form onSubmit={handleSendOtp} className="mt-4 space-y-3">
-              <input
-                type="tel"
-                required
-                autoFocus
-                placeholder="+91 89447XXXXX"
-                value={phone}
-                onChange={(e) => setPhone(e.target.value)}
-                className="w-full rounded-2xl border border-gemini-border bg-gemini-bg px-4 py-3 font-mono text-sm focus:border-gemini-primary focus:outline-none"
-              />
-              <div className="flex gap-2 pt-1">
-                <button
-                  type="button"
-                  onClick={() => {
-                    setOtpOpen(false);
-                    setError(null);
-                  }}
-                  className="min-h-[44px] flex-1 rounded-full border border-gemini-border bg-gemini-bg text-xs font-semibold text-gemini-text hover:bg-gemini-hover"
-                >
-                  Back to Sign in
-                </button>
-                <button
-                  type="submit"
-                  disabled={loading}
-                  className="min-h-[44px] flex-1 rounded-full bg-gemini-pill text-xs font-semibold text-gemini-pillText transition hover:opacity-90 disabled:opacity-60"
-                >
-                  {loading ? 'Sending...' : 'Send OTP'}
-                </button>
-              </div>
-            </form>
-          ) : (
-            <form onSubmit={handleVerifyOtp} className="mt-4 space-y-3">
-              <input
-                type="text"
-                required
-                autoFocus
-                placeholder="Enter 6-digit OTP"
-                value={otpCode}
-                onChange={(e) => setOtpCode(e.target.value)}
-                className="w-full rounded-2xl border border-gemini-border bg-gemini-bg px-4 py-3 text-center font-mono text-base tracking-widest focus:border-gemini-primary focus:outline-none"
-              />
-              <div className="flex gap-2 pt-1">
-                <button
-                  type="button"
-                  onClick={() => {
-                    setOtpSent(false);
-                    setOtpCode('');
-                    setOtpInfo(null);
-                    setError(null);
-                  }}
-                  className="min-h-[44px] flex-1 rounded-full border border-gemini-border bg-gemini-bg text-xs font-semibold text-gemini-text hover:bg-gemini-hover"
-                >
-                  Change Phone
-                </button>
-                <button
-                  type="submit"
-                  disabled={loading}
-                  className="min-h-[44px] flex-1 rounded-full bg-gemini-pill text-xs font-semibold text-gemini-pillText transition hover:opacity-90 disabled:opacity-60"
-                >
-                  {loading ? 'Verifying...' : 'Verify & Sign in'}
-                </button>
-              </div>
-            </form>
-          )}
         </div>
-      )}
+
+      </div>
+
+      {/* Footer link outside card */}
+      <div className="mt-5 text-center">
+        <a
+          href="https://xorbay.com/contact/"
+          target="_blank"
+          rel="noopener noreferrer"
+          aria-label="Contact Us / Support (opens in a new tab)"
+          className="text-xs font-medium text-gemini-muted transition hover:text-gemini-text hover:underline"
+        >
+          Contact Us / Support
+        </a>
+      </div>
     </div>
   );
 }

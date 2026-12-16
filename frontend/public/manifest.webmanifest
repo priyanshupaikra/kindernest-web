@@ -1,7 +1,7 @@
 {
-  "name": "Xorbay Play School",
-  "short_name": "Xorbay Play",
-  "description": "Xorbay Play School Management & Family Engagement Platform",
+  "name": "Kindernest",
+  "short_name": "Kindernest",
+  "description": "Kindernest School Management & Family Engagement Platform",
   "start_url": "/",
   "scope": "/",
   "display": "standalone",

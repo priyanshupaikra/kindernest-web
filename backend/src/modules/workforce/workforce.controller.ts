@@ -47,6 +47,13 @@ export class WorkforceController {
     return this.workforceService.addStaff(ctx, items);
   }
 
+  @Post('staff/:id/enter')
+  @HttpCode(HttpStatus.OK)
+  @Roles('HQ_SUPER_ADMIN', 'BRANCH_ADMIN')
+  enterStaff(@Tenant() ctx: TenantContext, @Param('id') id: string) {
+    return this.workforceService.enterStaff(ctx, id);
+  }
+
   @Post('staff/invite')
   @HttpCode(HttpStatus.OK)
   @Roles('HQ_SUPER_ADMIN', 'BRANCH_ADMIN')

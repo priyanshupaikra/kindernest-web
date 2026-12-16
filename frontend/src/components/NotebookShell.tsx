@@ -53,7 +53,7 @@ interface NotebookShellProps {
 const PORTALS = [
   { href: '/', label: 'All Portals', icon: 'dashboard', desc: 'Portal Launcher' },
   { href: '/admin', label: 'Admin Portal', icon: 'admin_panel_settings', desc: 'Director & Billing' },
-  { href: '/teacher', label: 'Teacher & Staff', icon: 'school', desc: 'Classroom Floor' },
+  { href: '/teacher', label: 'Teacher', icon: 'school', desc: 'Classroom Floor' },
   { href: '/family', label: 'Family Portal', icon: 'family_restroom', desc: 'Parent & Student' },
   { href: '/kiosk', label: 'Front-Desk Kiosk', icon: 'qr_code_scanner', desc: 'Check-In / Out' },
 ];
@@ -127,12 +127,16 @@ export function NotebookShell({
   }>({});
   const [academyModalOpen, setAcademyModalOpen] = useState(false);
   const [isSuperAdmin, setIsSuperAdmin] = useState(false);
+  const [hasReturnSession, setHasReturnSession] = useState(false);
   const [broadcasts, setBroadcasts] = useState<Array<{ id: string; title?: string; body?: string; sender_name?: string }>>([]);
   const headerRef = useRef<HTMLElement>(null);
 
   useEffect(() => {
     const session = getSession();
     setIsSuperAdmin(session.role === 'HQ_SUPER_ADMIN');
+    setHasReturnSession(
+      session.role !== 'BRANCH_ADMIN' && Boolean(window.localStorage.getItem('xorbay_return_session')),
+    );
     if (session.fullName) {
       setDisplayName(session.fullName);
     }
@@ -258,24 +262,23 @@ export function NotebookShell({
           <Link href={portalHome} className="flex shrink-0 items-center gap-2.5">
             <span className="flex h-9 w-9 items-center justify-center overflow-hidden rounded-full">
               {schoolLogoUrl && roleBadge !== 'Super Admin' ? (
-                <img src={schoolLogoUrl} alt={schoolName || portalName} className="h-9 w-9 rounded-full object-cover" />
+                <img
+                  src={schoolLogoUrl}
+                  alt={schoolName || portalName}
+                  onError={() => setSchoolLogoUrl(null)}
+                  className="h-9 w-9 rounded-full object-cover"
+                />
               ) : (
-                <svg viewBox="0 0 100 100" className="h-9 w-9 drop-shadow-sm" aria-hidden="true">
-                  <circle cx="50" cy="50" r="44" fill="#ede9fe" />
-                  <path d="M 28 64 A 24 24 0 0 0 72 64" fill="none" stroke="#0ea5e9" strokeWidth="6" strokeLinecap="round" />
-                  <circle cx="50" cy="40" r="14" fill="#10b981" />
-                  <circle cx="34" cy="48" r="8" fill="#f59e0b" />
-                  <circle cx="66" cy="48" r="8" fill="#ec4899" />
-                  <circle cx="50" cy="24" r="5" fill="#8b5cf6" />
-                  <circle cx="46" cy="38" r="1.5" fill="#ffffff" />
-                  <circle cx="54" cy="38" r="1.5" fill="#ffffff" />
-                  <path d="M 47 43 Q 50 46 53 43" stroke="#ffffff" strokeWidth="1.5" fill="none" strokeLinecap="round" />
-                </svg>
+                <img
+                  src="/icons/app_icon.png"
+                  alt="Kindernest"
+                  className="h-9 w-9 rounded-xl object-contain"
+                />
               )}
             </span>
             <div className="flex flex-col">
               <span className="google-sans-flex max-w-[180px] truncate text-base font-bold leading-tight tracking-tight text-gemini-text sm:max-w-none">
-                {roleBadge === 'Super Admin' ? 'Xorbay Play' : schoolName || portalName}
+                {roleBadge === 'Super Admin' ? 'Kindernest' : schoolName || portalName}
               </span>
               <span className="text-[10px] font-semibold uppercase tracking-wider text-gemini-muted">
                 {roleBadge === 'Super Admin' ? 'Learn • Play • Grow' : schoolTagline}
@@ -374,6 +377,24 @@ export function NotebookShell({
               </div>
             )}
           </div>
+
+          {hasReturnSession && (
+            <button
+              type="button"
+              onClick={() => {
+                const raw = window.localStorage.getItem('xorbay_return_session');
+                window.localStorage.removeItem('xorbay_return_session');
+                if (!raw) return;
+                const { returnTo, ...adminSession } = JSON.parse(raw);
+                window.localStorage.setItem('xorbay_session', JSON.stringify(adminSession));
+                window.location.href = returnTo || '/admin';
+              }}
+              className="inline-flex items-center gap-1 rounded-full border border-gemini-primary/40 bg-gemini-pill px-3 py-1 text-xs font-medium text-gemini-pillText transition hover:opacity-90"
+            >
+              <Icon name="arrow_back" size={14} />
+              <span>Back to Admin</span>
+            </button>
+          )}
 
           {isSuperAdmin && roleBadge !== 'Super Admin' && (
             <Link
@@ -619,7 +640,7 @@ export function NotebookShell({
                 </button>
               </div>
               <p className="mt-2 text-center text-[11px] text-gemini-muted">
-                Xorbay Play
+                Kindernest
               </p>
             </form>
           )}
@@ -950,7 +971,7 @@ export function NotebookShell({
         <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/40 p-4">
           <div className="max-h-[90vh] w-full max-w-md overflow-y-auto rounded-4xl bg-gemini-elevated p-6 shadow-xl">
             <div className="flex items-center justify-between">
-              <h3 className="text-lg font-medium">Xorbay Play Status</h3>
+              <h3 className="text-lg font-medium">Kindernest Status</h3>
               <button
                 type="button"
                 onClick={() => setUsageModalOpen(false)}
@@ -994,9 +1015,18 @@ export function NotebookShell({
               <div className="flex items-center gap-3">
                 <div className="flex h-12 w-12 shrink-0 items-center justify-center overflow-hidden rounded-full border border-gemini-border bg-gemini-surface">
                   {schoolLogoUrl ? (
-                    <img src={schoolLogoUrl} alt={schoolName || 'School'} className="h-full w-full object-cover" />
+                    <img
+                      src={schoolLogoUrl}
+                      alt={schoolName || 'School'}
+                      onError={() => setSchoolLogoUrl(null)}
+                      className="h-full w-full object-cover"
+                    />
                   ) : (
-                    <Icon name="school" size={24} className="text-gemini-primary" />
+                    <img
+                      src="/icons/app_icon.png"
+                      alt="Kindernest"
+                      className="h-9 w-9 rounded-xl object-contain"
+                    />
                   )}
                 </div>
                 <div>

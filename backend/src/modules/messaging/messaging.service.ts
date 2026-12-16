@@ -280,9 +280,18 @@ export class MessagingService {
       });
 
       const senderIds = Array.from(new Set(messages.map((m) => m.senderId)));
-      const senders = senderIds.length
+      const messageReactions = messages.length
+        ? await tx.messageReaction.findMany({
+            where: { messageId: { in: messages.map((m) => m.id) } },
+            orderBy: { createdAt: 'asc' },
+          })
+        : [];
+      const reactorIds = Array.from(new Set(messageReactions.map((r) => r.userId)));
+      const allUserIds = Array.from(new Set([...senderIds, ...reactorIds]));
+
+      const senders = allUserIds.length
         ? await tx.user.findMany({
-            where: { id: { in: senderIds } },
+            where: { id: { in: allUserIds } },
             select: {
               id: true,
               fullName: true,
@@ -296,11 +305,11 @@ export class MessagingService {
         : [];
 
       const guardianships =
-        senderIds.length && thread.studentId
+        allUserIds.length && thread.studentId
           ? await tx.guardianship.findMany({
               where: {
                 studentId: thread.studentId,
-                guardianId: { in: senderIds },
+                guardianId: { in: allUserIds },
               },
               select: { guardianId: true, relation: true },
             })
@@ -328,6 +337,23 @@ export class MessagingService {
         ]),
       );
 
+      const reactionsByMessageId = new Map<
+        string,
+        Array<{ emoji: string; parent_name: string; relation: string | null; user_id: string }>
+      >();
+      for (const r of messageReactions) {
+        const info = senderMap.get(r.userId);
+        const rel = relationByUserId.get(r.userId);
+        const list = reactionsByMessageId.get(r.messageId) ?? [];
+        list.push({
+          emoji: r.emoji,
+          parent_name: info?.name ?? 'Parent',
+          relation: rel ? rel.charAt(0) + rel.slice(1).toLowerCase() : null,
+          user_id: r.userId,
+        });
+        reactionsByMessageId.set(r.messageId, list);
+      }
+
       return {
         messages: messages.map((m) => {
           const info = senderMap.get(m.senderId);
@@ -336,6 +362,7 @@ export class MessagingService {
             sender_name: info?.name ?? 'User',
             sender_role: info?.role ?? 'Parent',
             is_mine: m.senderId === ctx.userId,
+            reactions: reactionsByMessageId.get(m.id) ?? [],
           };
         }),
       };

@@ -30,10 +30,12 @@ export default function KioskPage() {
     <div className="flex min-h-screen flex-col bg-gemini-bg p-6 text-gemini-text">
       <header className="mx-auto flex w-full max-w-3xl flex-col items-center justify-between gap-3 sm:flex-row">
         <Link href="/" className="flex items-center gap-2.5">
-          <span className="flex h-10 w-10 items-center justify-center rounded-full bg-gemini-surface">
-            <Icon name="graphic_eq" className="text-gemini-primary" size={22} />
-          </span>
-          <span className="google-sans-flex text-lg font-medium">Xorbay Front-Desk Kiosk</span>
+          <img
+            src="/icons/app_icon.png"
+            alt="Kindernest"
+            className="h-10 w-10 rounded-xl object-contain"
+          />
+          <span className="google-sans-flex text-lg font-medium">Kindernest Front-Desk Kiosk</span>
         </Link>
 
         <div className="flex gap-1.5 rounded-full bg-gemini-surface p-1">

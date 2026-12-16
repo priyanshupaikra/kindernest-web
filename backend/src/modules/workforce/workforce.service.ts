@@ -4,7 +4,7 @@ import { randomInt, randomUUID } from 'node:crypto';
 import { AuditService } from '../../common/audit/audit.service';
 import { ApiException } from '../../common/errors/api-error';
 import { TenantContext } from '../../common/middleware/tenant-context.middleware';
-import { hashSecret } from '../../common/security/crypto.util';
+import { hashSecret, signJwt } from '../../common/security/crypto.util';
 import { PrismaService } from '../../prisma/prisma.service';
 import { RealtimeService } from '../realtime/realtime.module';
 
@@ -505,5 +505,66 @@ export class WorkforceService {
     const start = new Date(Date.UTC(now.getUTCFullYear(), now.getUTCMonth(), 1));
     const end = new Date(Date.UTC(now.getUTCFullYear(), now.getUTCMonth() + 1, 1));
     return { start, end };
+  }
+
+  /**
+   * Admin "enters" a teacher/staff dashboard (view-as). Issues a short-lived
+   * (1h, non-refreshable) token for the staff member's own user + membership,
+   * so RBAC and room scoping behave exactly as for that teacher. Audited.
+   */
+  async enterStaff(ctx: TenantContext, staffProfileId: string) {
+    return this.prisma.withTenantContext(ctx, async (tx) => {
+      const profile = await tx.staffProfile.findFirst({
+        where: {
+          id: staffProfileId,
+          organizationId: ctx.orgId,
+          ...(ctx.branchId ? { branchId: ctx.branchId } : {}),
+        },
+        include: { user: { select: { id: true, fullName: true } } },
+      });
+      if (!profile) {
+        throw new ApiException(HttpStatus.NOT_FOUND, 'NOT_FOUND', 'Staff member not found.');
+      }
+      const membership = await tx.membership.findFirst({
+        where: {
+          userId: profile.userId,
+          organizationId: ctx.orgId,
+          role: { in: ['TEACHER', 'STAFF'] },
+        },
+      });
+      if (!membership) {
+        throw new ApiException(
+          HttpStatus.BAD_REQUEST,
+          'VALIDATION_ERROR',
+          'Only teacher or staff accounts can be entered.',
+        );
+      }
+      const branchId = membership.branchId ?? ctx.branchId;
+
+      await this.audit.logTx(tx, ctx, {
+        entityType: 'staff_profile',
+        entityId: profile.id,
+        action: 'ADMIN_ENTERED_TEACHER_DASHBOARD',
+        afterState: { staff_user_id: profile.userId, role: membership.role },
+      });
+
+      return {
+        access_token: signJwt(
+          {
+            sub: profile.userId,
+            org_id: ctx.orgId,
+            branch_id: branchId,
+            role: membership.role,
+            branch_ids: branchId ? [branchId] : [],
+          },
+          3600,
+        ),
+        org_id: ctx.orgId,
+        branch_id: branchId,
+        user_id: profile.userId,
+        full_name: profile.user.fullName,
+        role: membership.role,
+      };
+    });
   }
 }

@@ -5,6 +5,7 @@ import { ApiException } from '../../common/errors/api-error';
 import { TenantContext } from '../../common/middleware/tenant-context.middleware';
 import { NotificationClientService } from '../../common/notifications/notification-client.service';
 import { RedisService } from '../../common/redis/redis.service';
+import { StorageService } from '../../common/storage/storage.service';
 import {
   getJwtRefreshSecret,
   getJwtSecret,
@@ -25,6 +26,7 @@ export class AuthService {
     private readonly redis: RedisService,
     private readonly audit: AuditService,
     private readonly notificationClient?: NotificationClientService,
+    private readonly storage?: StorageService,
   ) {}
 
   private phoneCandidates(raw: string): string[] {
@@ -140,6 +142,18 @@ export class AuthService {
 
   async refresh(refreshToken: string) {
     const tokenHash = createHash('sha256').update(refreshToken).digest('hex');
+
+    // Allow a brief grace window if concurrent tabs/requests race on the same refresh token
+    const recentlyRotated = await this.redis.get(`refresh_rotated:${tokenHash}`);
+    if (recentlyRotated) {
+      return JSON.parse(recentlyRotated) as {
+        access_token: string;
+        refresh_token: string;
+        token_type: string;
+        expires_in: number;
+      };
+    }
+
     const revoked = await this.redis.get(`refresh_revoked:${tokenHash}`);
     if (revoked) {
       throw new ApiException(
@@ -170,13 +184,15 @@ export class AuthService {
         .map((m) => m.branchId)
         .filter((id): id is string => Boolean(id));
 
-      return this.issueTokenPair({
+      const pair = await this.issueTokenPair({
         userId: user.id,
         orgId: activeMembership.organizationId,
         branchId: activeMembership.branchId,
         role: activeMembership.role,
         branchIds,
       });
+      await this.redis.set(`refresh_rotated:${tokenHash}`, JSON.stringify(pair), 15);
+      return pair;
     }
 
     // Backwards-compatible fallback for legacy Redis-only refresh tokens
@@ -406,6 +422,54 @@ export class AuthService {
           })
         : null;
 
+      const rawSettings = ((branch?.settings ?? {}) as Record<string, unknown>) || {};
+      const needsAdminFallback =
+        !rawSettings.owner_name || !rawSettings.email || !rawSettings.phone;
+      const branchAdminMembership = needsAdminFallback
+        ? await tx.membership.findFirst({
+            where: {
+              organizationId: ctx.orgId,
+              ...(ctx.branchId ? { branchId: ctx.branchId } : {}),
+              role: 'BRANCH_ADMIN',
+            },
+          })
+        : null;
+      const branchAdminUser = branchAdminMembership
+        ? await tx.user.findUnique({
+            where: { id: branchAdminMembership.userId },
+            select: { fullName: true, email: true, phone: true },
+          })
+        : null;
+
+      const resolvedLogoUrl = this.storage
+        ? await this.storage.refreshUrlIfManaged(rawSettings.logo_url)
+        : typeof rawSettings.logo_url === 'string'
+          ? rawSettings.logo_url
+          : '';
+      const resolvedSignatureUrl = this.storage
+        ? await this.storage.refreshUrlIfManaged(rawSettings.owner_signature_url)
+        : typeof rawSettings.owner_signature_url === 'string'
+          ? rawSettings.owner_signature_url
+          : '';
+
+      const mergedSettings = {
+        ...rawSettings,
+        logo_url: resolvedLogoUrl,
+        owner_signature_url: resolvedSignatureUrl,
+        owner_name:
+          (typeof rawSettings.owner_name === 'string' && rawSettings.owner_name.trim()) ||
+          branchAdminUser?.fullName ||
+          '',
+        email:
+          (typeof rawSettings.email === 'string' && rawSettings.email.trim()) ||
+          branchAdminUser?.email ||
+          '',
+        phone:
+          (typeof rawSettings.phone === 'string' && rawSettings.phone.trim()) ||
+          branchAdminUser?.phone ||
+          '',
+      };
+
       const activeMembership =
         memberships.find((m) => m.branchId === ctx.branchId && m.role === ctx.role) ??
         memberships[0];
@@ -428,7 +492,7 @@ export class AuthService {
         parent_relation: guardianship?.relation ?? null,
         assigned_room_ids: activeMembership?.assignedRoomIds ?? [],
         branch_ids: ctx.branchIds,
-        feature_flags: branch?.settings ?? {},
+        feature_flags: mergedSettings,
       };
     });
   }
@@ -463,8 +527,8 @@ export class AuthService {
     if (user.passwordHash) {
       if (!input.current_password || !verifySecret(input.current_password, user.passwordHash)) {
         throw new ApiException(
-          HttpStatus.UNAUTHORIZED,
-          'UNAUTHORIZED',
+          HttpStatus.BAD_REQUEST,
+          'VALIDATION_ERROR',
           'Current password is incorrect.',
         );
       }

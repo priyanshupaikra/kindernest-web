@@ -1,4 +1,4 @@
-import { Body, Controller, Get, HttpCode, HttpStatus, Param, Post, Query } from '@nestjs/common';
+import { Body, Controller, Get, HttpCode, HttpStatus, Param, Patch, Post, Query } from '@nestjs/common';
 import { Role } from '@prisma/client';
 import { Tenant } from '../../common/decorators/tenant.decorator';
 import { Roles } from '../../common/guards/rbac.guard';
@@ -8,6 +8,7 @@ import {
   CreateBranchSchema,
   CreateGlobalUserSchema,
   OnboardSchoolSchema,
+  UpdateSchoolLogoSchema,
 } from './super-admin.schemas';
 import { SuperAdminService } from './super-admin.service';
 
@@ -45,6 +46,21 @@ export class SuperAdminController {
     body: ReturnType<typeof CreateBranchSchema.parse>,
   ) {
     return this.superAdminService.addBranch(ctx, orgId, body);
+  }
+
+  @Patch('schools/:orgId/logo')
+  updateSchoolLogo(
+    @Param('orgId') orgId: string,
+    @Body(new ZodValidationPipe(UpdateSchoolLogoSchema))
+    body: ReturnType<typeof UpdateSchoolLogoSchema.parse>,
+  ) {
+    return this.superAdminService.updateSchoolLogo(orgId, body.logo_url);
+  }
+
+  @Post('schools/:orgId/regenerate-admin-password')
+  @HttpCode(HttpStatus.OK)
+  regenerateAdminPassword(@Tenant() ctx: TenantContext, @Param('orgId') orgId: string) {
+    return this.superAdminService.regenerateAdminPassword(ctx, orgId);
   }
 
   @Get('users')

@@ -22,7 +22,7 @@ const AUDIENCE_META: Record<
     sampleGreeting: 'Center Director',
   },
   TEACHER: {
-    label: 'Teachers / Staff',
+    label: 'Teachers',
     icon: 'school',
     sampleGreeting: 'Anjali Verma',
   },
@@ -293,7 +293,7 @@ export function BroadcastComposer({ roleScope, onSent }: BroadcastComposerProps)
                   {body.trim() || 'Your message will appear here.'}
                 </div>
                 <div className="mt-2 border-t border-gemini-border pt-1.5 text-[10px] text-gemini-muted">
-                  Sent by {sessionName} · Xorbay Play
+                  Sent by {sessionName} · Kindernest
                 </div>
               </div>
             </div>

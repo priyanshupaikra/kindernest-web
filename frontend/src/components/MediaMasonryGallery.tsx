@@ -38,8 +38,77 @@ export function MediaMasonryGallery({
   const activeFilter = forcedFilter ?? filter;
   const [activeIndex, setActiveIndex] = useState<number | null>(null);
   const [activeKind, setActiveKind] = useState<'PHOTO' | 'VIDEO'>('PHOTO');
+  const [shareToast, setShareToast] = useState<string | null>(null);
   const touchStartRef = useRef<{ x: number; y: number } | null>(null);
   const mobileVideoRefs = useRef<Array<HTMLDivElement | null>>([]);
+
+  const showShareNotice = (msg: string) => {
+    setShareToast(msg);
+    setTimeout(() => setShareToast((prev) => (prev === msg ? null : prev)), 2500);
+  };
+
+  const handleDownloadMedia = async (item: MediaGalleryItem) => {
+    const url = item.videoUrl || item.photoUrl;
+    if (!url) return;
+    const ext = item.videoUrl ? 'mp4' : 'jpg';
+    const baseName = (item.caption || 'kindernest-media')
+      .toLowerCase()
+      .replace(/[^a-z0-9]+/g, '-')
+      .replace(/(^-|-$)/g, '')
+      .slice(0, 40);
+    const filename = `${baseName || 'kindernest-media'}.${ext}`;
+    try {
+      const res = await fetch(url);
+      const blob = await res.blob();
+      const objUrl = URL.createObjectURL(blob);
+      const a = document.createElement('a');
+      a.href = objUrl;
+      a.download = filename;
+      document.body.appendChild(a);
+      a.click();
+      a.remove();
+      URL.revokeObjectURL(objUrl);
+    } catch {
+      window.open(url, '_blank', 'noopener,noreferrer');
+    }
+  };
+
+  const handleShareMedia = async (item: MediaGalleryItem) => {
+    const url = item.videoUrl || item.photoUrl;
+    if (!url) return;
+    const title = item.caption || 'Classroom Moment';
+    const ext = item.videoUrl ? 'mp4' : 'jpg';
+    const filename = `kindernest-${item.id.slice(0, 8)}.${ext}`;
+    try {
+      if (typeof navigator !== 'undefined' && navigator.share) {
+        try {
+          const res = await fetch(url);
+          const blob = await res.blob();
+          const file = new File([blob], filename, {
+            type: blob.type || (item.videoUrl ? 'video/mp4' : 'image/jpeg'),
+          });
+          if (navigator.canShare?.({ files: [file] })) {
+            await navigator.share({ title, text: title, files: [file] });
+            return;
+          }
+        } catch {
+          // Fall back to URL sharing if file fetch fails
+        }
+        await navigator.share({ title, text: title, url });
+        return;
+      }
+      await navigator.clipboard?.writeText(url);
+      showShareNotice('Link copied to share!');
+    } catch (err) {
+      if (err instanceof Error && err.name === 'AbortError') return;
+      try {
+        await navigator.clipboard?.writeText(url);
+        showShareNotice('Link copied to share!');
+      } catch {
+        showShareNotice('Unable to share right now.');
+      }
+    }
+  };
 
   const filteredPhotos = useMemo(() => {
     const q = searchQuery.trim().toLowerCase();
@@ -334,9 +403,27 @@ export function MediaMasonryGallery({
                   <div className="px-4 py-3 text-xs text-white/90">
                     <div className="flex items-center justify-between gap-2">
                       <span className="truncate font-semibold">{vid.caption || 'Classroom Video'}</span>
-                      <span className="shrink-0 font-mono text-[10px] text-white/70">
-                        {idx + 1} / {filteredVideos.length}
-                      </span>
+                      <div className="flex shrink-0 items-center gap-1.5">
+                        <button
+                          type="button"
+                          onClick={() => void handleDownloadMedia(vid)}
+                          aria-label="Download video"
+                          className="flex h-8 w-8 items-center justify-center rounded-full bg-white/15 text-white hover:bg-white/25"
+                        >
+                          <Icon name="download" size={16} />
+                        </button>
+                        <button
+                          type="button"
+                          onClick={() => void handleShareMedia(vid)}
+                          aria-label="Share video"
+                          className="flex h-8 w-8 items-center justify-center rounded-full bg-white/15 text-white hover:bg-white/25"
+                        >
+                          <Icon name="share" size={16} />
+                        </button>
+                        <span className="font-mono text-[10px] text-white/70">
+                          {idx + 1} / {filteredVideos.length}
+                        </span>
+                      </div>
                     </div>
                     {(vid.author || vid.dateLabel) && (
                       <div className="mt-0.5 text-[11px] text-white/70">
@@ -364,14 +451,39 @@ export function MediaMasonryGallery({
               )}
             </div>
 
-            <button
-              type="button"
-              onClick={() => setActiveIndex(null)}
-              aria-label="Close media preview"
-              className="absolute right-3 top-3 z-10 flex h-9 w-9 items-center justify-center rounded-full bg-black/65 text-white transition hover:bg-black"
-            >
-              <Icon name="close" size={18} />
-            </button>
+            <div className="absolute right-3 top-3 z-10 flex items-center gap-2">
+              {shareToast && (
+                <span className="rounded-full bg-emerald-600 px-3 py-1 text-[11px] font-medium text-white shadow">
+                  {shareToast}
+                </span>
+              )}
+              <button
+                type="button"
+                onClick={() => void handleDownloadMedia(activeItem)}
+                aria-label="Download media"
+                title="Download"
+                className="flex h-9 w-9 items-center justify-center rounded-full bg-black/65 text-white transition hover:bg-black"
+              >
+                <Icon name="download" size={18} />
+              </button>
+              <button
+                type="button"
+                onClick={() => void handleShareMedia(activeItem)}
+                aria-label="Share media"
+                title="Share"
+                className="flex h-9 w-9 items-center justify-center rounded-full bg-black/65 text-white transition hover:bg-black"
+              >
+                <Icon name="share" size={18} />
+              </button>
+              <button
+                type="button"
+                onClick={() => setActiveIndex(null)}
+                aria-label="Close media preview"
+                className="flex h-9 w-9 items-center justify-center rounded-full bg-black/65 text-white transition hover:bg-black"
+              >
+                <Icon name="close" size={18} />
+              </button>
+            </div>
 
             <div className="relative flex items-center justify-center bg-black">
               {activeList.length > 1 && (

@@ -103,6 +103,7 @@ describe('Platform Frontend General Tests', () => {
       </Providers>,
     );
 
+    fireEvent.click(screen.getByRole('button', { name: /Sign in with Email/i }));
     const passwordInput = screen.getByPlaceholderText('Password') as HTMLInputElement;
     expect(passwordInput.type).toBe('password');
 
@@ -135,7 +136,7 @@ describe('Platform Frontend General Tests', () => {
     renderWithQuery(<BroadcastComposer roleScope="SUPER_ADMIN" />);
 
     expect(screen.getAllByText('School Admins').length).toBeGreaterThan(0);
-    expect(screen.getByText('Teachers / Staff')).toBeTruthy();
+    expect(screen.getByText('Teachers')).toBeTruthy();
     expect(screen.getByText('Parents / Guardians')).toBeTruthy();
     expect(screen.queryByText('Students')).toBeNull();
 
@@ -146,7 +147,7 @@ describe('Platform Frontend General Tests', () => {
     expect(screen.getByRole('button', { name: 'Cancel' })).toBeTruthy();
   });
 
-  it('StaffChatInbox filters threads by searchQuery and supports manual Refresh', async () => {
+  it('StaffChatInbox filters threads by searchQuery', async () => {
     const fetchMock = vi.fn().mockImplementation((url: string) => {
       if (url.includes('/messages/threads/') && url.endsWith('/messages')) {
         return Promise.resolve({
@@ -174,12 +175,8 @@ describe('Platform Frontend General Tests', () => {
       expect(screen.getAllByText(/Kian Thomas/).length).toBeGreaterThan(0);
     });
     expect(screen.queryByText(/Aanya Wilson/)).toBeNull();
-
-    const callsBefore = fetchMock.mock.calls.length;
-    fireEvent.click(screen.getByRole('button', { name: 'Refresh messages' }));
-    await waitFor(() => {
-      expect(fetchMock.mock.calls.length).toBeGreaterThan(callsBefore);
-    });
+    expect(screen.queryByRole('button', { name: 'Refresh messages' })).toBeNull();
+    expect(screen.queryByRole('button', { name: 'Refresh chats' })).toBeNull();
 
     rerender(
       <QueryClientProvider client={new QueryClient({ defaultOptions: { queries: { retry: false } } })}>

@@ -1,13 +1,18 @@
+import { randomInt } from 'node:crypto';
 import { HttpStatus, Injectable } from '@nestjs/common';
 import { Role } from '@prisma/client';
 import { ApiException } from '../../common/errors/api-error';
 import { TenantContext } from '../../common/middleware/tenant-context.middleware';
 import { generateClassCode, hashSecret, signJwt } from '../../common/security/crypto.util';
+import { StorageService } from '../../common/storage/storage.service';
 import { PrismaService } from '../../prisma/prisma.service';
 
 @Injectable()
 export class SuperAdminService {
-  constructor(private readonly prisma: PrismaService) {}
+  constructor(
+    private readonly prisma: PrismaService,
+    private readonly storage?: StorageService,
+  ) {}
 
   async getOverview() {
     const [organizations, branches, users, students, rooms, invoices] = await Promise.all([
@@ -47,30 +52,66 @@ export class SuperAdminService {
     });
 
     return {
-      schools: orgs.map((org) => ({
-        id: org.id,
-        name: org.name,
-        region_pack: org.regionPack,
-        timezone: org.timezone,
-        currency: org.currency,
-        created_at: org.createdAt,
-        branches: org.branches.map((b) => ({
-          id: b.id,
-          name: b.name,
-          room_count: b.rooms.length,
-          student_count: b._count.students,
-          staff_and_member_count: b._count.memberships,
-          rooms: b.rooms.map((r) => ({
-            id: r.id,
-            name: r.name,
-            class_code: r.classCode,
-            age_band: r.ageBand,
-            capacity: r.capacity,
-            max_ratio: r.maxRatio,
-          })),
-        })),
-      })),
+      schools: await Promise.all(
+        orgs.map(async (org) => {
+          const firstSettings = ((org.branches[0]?.settings ?? {}) as Record<string, unknown>) || {};
+          const logoUrl = this.storage
+            ? await this.storage.refreshUrlIfManaged(firstSettings.logo_url)
+            : typeof firstSettings.logo_url === 'string'
+              ? firstSettings.logo_url
+              : '';
+          return {
+            id: org.id,
+            name: org.name,
+            region_pack: org.regionPack,
+            timezone: org.timezone,
+            currency: org.currency,
+            logo_url: logoUrl,
+            created_at: org.createdAt,
+            branches: org.branches.map((b) => ({
+              id: b.id,
+              name: b.name,
+              room_count: b.rooms.length,
+              student_count: b._count.students,
+              staff_and_member_count: b._count.memberships,
+              rooms: b.rooms.map((r) => ({
+                id: r.id,
+                name: r.name,
+                class_code: r.classCode,
+                age_band: r.ageBand,
+                capacity: r.capacity,
+                max_ratio: r.maxRatio,
+              })),
+            })),
+          };
+        }),
+      ),
     };
+  }
+
+  async updateSchoolLogo(orgId: string, logoUrl: string) {
+    const branches = await this.prisma.branch.findMany({
+      where: { organizationId: orgId },
+    });
+    if (branches.length === 0) {
+      throw new ApiException(HttpStatus.NOT_FOUND, 'NOT_FOUND', 'School not found.');
+    }
+    const trimmed = logoUrl.trim();
+    await this.prisma.$transaction(
+      branches.map((b) => {
+        const current = ((b.settings ?? {}) as Record<string, unknown>) || {};
+        return this.prisma.branch.update({
+          where: { id: b.id },
+          data: {
+            settings: {
+              ...current,
+              logo_url: trimmed,
+            },
+          },
+        });
+      }),
+    );
+    return { organization_id: orgId, logo_url: trimmed };
   }
 
   async onboardSchool(
@@ -84,6 +125,7 @@ export class SuperAdminService {
       quiet_hours_start: string;
       quiet_hours_end: string;
       rooms: Array<{ name: string; age_band: string; capacity: number; max_ratio: number }>;
+      logo_url?: string;
       admin_name: string;
       admin_email: string;
       admin_password: string;
@@ -116,6 +158,7 @@ export class SuperAdminService {
           name: input.branch_name,
           settings: {
             quick_scan: true,
+            ...(input.logo_url ? { logo_url: input.logo_url.trim() } : {}),
             quiet_hours: {
               start: input.quiet_hours_start,
               end: input.quiet_hours_end,
@@ -522,6 +565,78 @@ export class SuperAdminService {
       branch_id: targetBranch.id,
       org_name: org.name,
       role: 'HQ_SUPER_ADMIN',
+    };
+  }
+
+  async regenerateAdminPassword(ctx: TenantContext, orgId: string) {
+    const org = await this.prisma.organization.findUnique({
+      where: { id: orgId },
+      select: { id: true, name: true },
+    });
+    if (!org) {
+      throw new ApiException(HttpStatus.NOT_FOUND, 'NOT_FOUND', 'Organization not found.');
+    }
+
+    const adminMembership = await this.prisma.membership.findFirst({
+      where: { organizationId: orgId, role: 'BRANCH_ADMIN' },
+    });
+    if (!adminMembership) {
+      throw new ApiException(
+        HttpStatus.NOT_FOUND,
+        'NOT_FOUND',
+        'No Branch Admin found for this school.',
+      );
+    }
+
+    const adminUser = await this.prisma.user.findUnique({
+      where: { id: adminMembership.userId },
+      select: { id: true, fullName: true, email: true },
+    });
+    if (!adminUser) {
+      throw new ApiException(HttpStatus.NOT_FOUND, 'NOT_FOUND', 'Admin user not found.');
+    }
+
+    const upper = 'ABCDEFGHIJKLMNOPQRSTUVWXYZ';
+    const lower = 'abcdefghijklmnopqrstuvwxyz';
+    const symbols = '@#$%&*';
+    const digits = '0123456789';
+    const all = upper + lower + digits + symbols;
+    const chars = [
+      upper[randomInt(upper.length)],
+      lower[randomInt(lower.length)],
+      digits[randomInt(digits.length)],
+      symbols[randomInt(symbols.length)],
+      ...Array.from({ length: 8 }, () => all[randomInt(all.length)]),
+    ];
+    for (let i = chars.length - 1; i > 0; i--) {
+      const j = randomInt(i + 1);
+      [chars[i], chars[j]] = [chars[j], chars[i]];
+    }
+    const temporaryPassword = chars.join('');
+
+    await this.prisma.user.update({
+      where: { id: adminUser.id },
+      data: { passwordHash: hashSecret(temporaryPassword) },
+    });
+
+    await this.prisma.auditLog.create({
+      data: {
+        organizationId: org.id,
+        branchId: adminMembership.branchId,
+        actorId: ctx.userId,
+        actorRole: ctx.role,
+        entityType: 'user',
+        entityId: adminUser.id,
+        action: 'SUPER_ADMIN_REGENERATED_ADMIN_PASSWORD',
+        afterState: { org_name: org.name, admin_email: adminUser.email },
+      },
+    });
+
+    return {
+      school_name: org.name,
+      full_name: adminUser.fullName,
+      email: adminUser.email ?? '',
+      temporary_password: temporaryPassword,
     };
   }
 }

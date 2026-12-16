@@ -5,7 +5,7 @@ import React, { useEffect, useRef, useState } from 'react';
 import { AllergyBadge } from '../../components/AllergyBadge';
 import { Icon } from '../../components/Icon';
 import { MediaGalleryItem, MediaMasonryGallery } from '../../components/MediaMasonryGallery';
-import { NotebookShell, StudioAction } from '../../components/NotebookShell';
+import { NotebookShell } from '../../components/NotebookShell';
 import { apiFetch, getSession, uploadMediaFile } from '../../lib/api';
 import { openCashfreeCheckout } from '../../lib/cashfree';
 import { openRazorpayCheckout } from '../../lib/razorpay';
@@ -93,6 +93,7 @@ export default function FamilyPortalPage() {
           audience_label?: string;
           photo_url?: string | null;
           video_url?: string | null;
+          my_reaction?: string | null;
           payload?: Record<string, unknown>;
         }>;
         attendance_events?: Array<{
@@ -158,6 +159,7 @@ export default function FamilyPortalPage() {
           sender_role: string;
           body: string;
           is_mine: boolean;
+          my_reaction?: string | null;
           createdAt: string;
         }>;
       }>(`/family/threads/${activeThread!.id}/messages`, { roleOverride: 'PARENT' }),
@@ -165,6 +167,116 @@ export default function FamilyPortalPage() {
     refetchInterval: tab === 'chat' ? 5000 : false,
     retry: 2,
   });
+
+  const [openReactionMsgId, setOpenReactionMsgId] = useState<string | null>(null);
+
+  const [openFeedReactionId, setOpenFeedReactionId] = useState<string | null>(null);
+
+  const WEEK_DAYS = [
+    'Monday',
+    'Tuesday',
+    'Wednesday',
+    'Thursday',
+    'Friday',
+    'Saturday',
+    'Sunday',
+  ] as const;
+  type WeekDay = (typeof WEEK_DAYS)[number];
+  type TiffinItem = { id: string; name: string; note?: string };
+  const [tiffinPlan, setTiffinPlan] = useState<Record<WeekDay, TiffinItem[]>>({
+    Monday: [],
+    Tuesday: [],
+    Wednesday: [],
+    Thursday: [],
+    Friday: [],
+    Saturday: [],
+    Sunday: [],
+  });
+  const [tiffinInputs, setTiffinInputs] = useState<Record<WeekDay, string>>({
+    Monday: '',
+    Tuesday: '',
+    Wednesday: '',
+    Thursday: '',
+    Friday: '',
+    Saturday: '',
+    Sunday: '',
+  });
+  const [editingTiffin, setEditingTiffin] = useState<{
+    day: WeekDay;
+    id: string;
+    name: string;
+  } | null>(null);
+
+  useEffect(() => {
+    const key = `kindernest_tiffin_plan_${primaryChild?.id || 'default'}`;
+    try {
+      const raw = window.localStorage.getItem(key);
+      if (raw) {
+        const parsed = JSON.parse(raw) as Partial<Record<WeekDay, TiffinItem[]>>;
+        setTiffinPlan({
+          Monday: Array.isArray(parsed.Monday) ? parsed.Monday : [],
+          Tuesday: Array.isArray(parsed.Tuesday) ? parsed.Tuesday : [],
+          Wednesday: Array.isArray(parsed.Wednesday) ? parsed.Wednesday : [],
+          Thursday: Array.isArray(parsed.Thursday) ? parsed.Thursday : [],
+          Friday: Array.isArray(parsed.Friday) ? parsed.Friday : [],
+          Saturday: Array.isArray(parsed.Saturday) ? parsed.Saturday : [],
+          Sunday: Array.isArray(parsed.Sunday) ? parsed.Sunday : [],
+        });
+      }
+    } catch {
+      // Ignore malformed stored plan
+    }
+  }, [primaryChild?.id]);
+
+  const toggleParentFeedReaction = async (
+    feedItemId: string,
+    emoji: string,
+    currentReaction?: string | null,
+  ) => {
+    setOpenFeedReactionId(null);
+    try {
+      if (currentReaction === emoji) {
+        await apiFetch(`/family/feed/${feedItemId}/reaction`, {
+          method: 'DELETE',
+          roleOverride: 'PARENT',
+        });
+      } else {
+        await apiFetch(`/family/feed/${feedItemId}/reaction`, {
+          method: 'PUT',
+          roleOverride: 'PARENT',
+          body: JSON.stringify({ emoji }),
+        });
+      }
+      await feedQuery.refetch();
+    } catch {
+      // Ignore if offline or deleted
+    }
+  };
+
+  const toggleParentReaction = async (
+    messageId: string,
+    emoji: string,
+    currentReaction?: string | null,
+  ) => {
+    setOpenReactionMsgId(null);
+    try {
+      if (currentReaction === emoji) {
+        await apiFetch(`/family/messages/${messageId}/reaction`, {
+          method: 'DELETE',
+          roleOverride: 'PARENT',
+        });
+      } else {
+        await apiFetch(`/family/messages/${messageId}/reaction`, {
+          method: 'PUT',
+          roleOverride: 'PARENT',
+          body: JSON.stringify({ emoji }),
+        });
+      }
+      await messagesQuery.refetch();
+    } catch {
+      // Ignore if offline or message deleted
+    }
+  };
 
   const liveChatMessages = messagesQuery.data?.messages;
   const lastLiveChatMessageId = liveChatMessages?.[liveChatMessages.length - 1]?.id ?? null;
@@ -205,7 +317,7 @@ export default function FamilyPortalPage() {
         method: 'POST',
         roleOverride: 'PARENT',
         body: JSON.stringify({
-          topic: activeChannel === 'ADMIN' ? 'Admin' : 'Teacher / Staff',
+          topic: activeChannel === 'ADMIN' ? 'Admin' : 'Teacher',
           body,
         }),
       });
@@ -375,23 +487,6 @@ export default function FamilyPortalPage() {
     notify('Payment complete. Thank you!');
   };
 
-  const studioActions: StudioAction[] = [
-    {
-      id: 'qr',
-      label: 'Check-In Code',
-      icon: 'qr_code_2',
-      onClick: () => {
-        setCheckinPin('482910');
-        setTab('pickups');
-        notify('Check-in PIN ready.');
-      },
-    },
-    { id: 'pickup', label: 'Add Pickup', icon: 'person_add', onClick: () => setModal('pickup') },
-    { id: 'pay', label: 'Pay Fees', icon: 'payments', onClick: () => setTab('billing') },
-    { id: 'allergy', label: 'Parent Notes', icon: 'note_alt', iconColor: 'text-gemini-primary', onClick: () => setTab('safety') },
-    { id: 'chat', label: 'Chat', icon: 'chat', onClick: () => setTab('chat') },
-  ];
-
   const navItems: Array<{ id: FamilyTab; label: string; icon: string }> = [
     { id: 'feed', label: 'Daily Feed', icon: 'dynamic_feed' },
     { id: 'media', label: 'Photos & Videos', icon: 'photo_library' },
@@ -419,22 +514,7 @@ export default function FamilyPortalPage() {
           onClick: () => setTab(item.id),
         })),
       ]}
-      rightTitle="Quick Actions"
       flush={tab === 'chat' || tab === 'feed'}
-      studioActions={studioActions}
-      rightBanner={
-        <div className="rounded-2xl bg-amber-50 p-3.5 text-xs text-amber-950 dark:bg-amber-950/50 dark:text-amber-100">
-          <div className="font-medium">
-            {childFullName} · {childStatusLabel}
-          </div>
-          <p className="mt-1 opacity-80">
-            {childRoomLabel}
-            {primaryChild?.since
-              ? ` since ${new Date(primaryChild.since).toLocaleTimeString('en-US', { hour: '2-digit', minute: '2-digit', hour12: true })}`
-              : ''}
-          </p>
-        </div>
-      }
       leftRail={
         <div className="space-y-4">
           <div className="rounded-2xl bg-gemini-elevated p-3.5">
@@ -514,6 +594,8 @@ export default function FamilyPortalPage() {
           roomName?: string | null;
           staffName?: string | null;
           isMilestone?: boolean;
+          myReaction?: string | null;
+          isFeedItem?: boolean;
         };
 
         const formatTimeStr = (iso: string) => {
@@ -620,6 +702,8 @@ export default function FamilyPortalPage() {
               pinnedUntil: typeof payload.pinned_until === 'string' ? payload.pinned_until : null,
               deletedByName,
               editedAt: typeof payload.edited_at === 'string' ? payload.edited_at : null,
+              myReaction: item.my_reaction ?? null,
+              isFeedItem: true,
             };
           }),
         ].sort((a, b) => a.sortMs - b.sortMs);
@@ -806,15 +890,11 @@ export default function FamilyPortalPage() {
                         {item.teacher || 'Class Teacher'}
                       </div>
 
-                      {item.detail && (
-                        <p className="text-sm leading-snug text-gemini-text">{item.detail}</p>
-                      )}
-
                       {item.photoUrl && (
                         <button
                           type="button"
                           onClick={() => setLightboxPhoto(item.photoUrl!)}
-                          className="mt-2 inline-block max-w-[240px] overflow-hidden rounded-xl border border-gemini-border bg-gemini-surfaceAlt text-left transition hover:opacity-95"
+                          className="mb-1.5 mt-1 inline-block max-w-[240px] overflow-hidden rounded-xl border border-gemini-border bg-gemini-surfaceAlt text-left transition hover:opacity-95"
                         >
                           <img
                             loading="lazy"
@@ -825,7 +905,7 @@ export default function FamilyPortalPage() {
                         </button>
                       )}
                       {item.videoUrl && (
-                        <div className="mt-2 inline-block max-w-[260px] overflow-hidden rounded-xl border border-gemini-border bg-gemini-surfaceAlt">
+                        <div className="mb-1.5 mt-1 inline-block max-w-[260px] overflow-hidden rounded-xl border border-gemini-border bg-gemini-surfaceAlt">
                           <video
                             src={item.videoUrl}
                             controls
@@ -833,16 +913,74 @@ export default function FamilyPortalPage() {
                           />
                         </div>
                       )}
+                      <div className="flex flex-wrap items-end gap-x-2.5 gap-y-0.5">
+                        {item.detail && (
+                          <span className="text-sm leading-snug text-gemini-text">{item.detail}</span>
+                        )}
+                        <span className="ml-auto flex shrink-0 items-center gap-1 self-end pb-[1px] font-mono text-[10px] leading-none text-gemini-muted">
+                          {item.editedAt && !item.deletedByName && (
+                            <span className="italic">edited</span>
+                          )}
+                          <span>{item.timeLabel}</span>
+                        </span>
+                      </div>
                       </>
                       )}
-
-                      <div className="mt-1 flex items-center justify-end gap-1 font-mono text-[10px] text-gemini-muted">
-                        {item.editedAt && !item.deletedByName && (
-                          <span className="italic">edited</span>
-                        )}
-                        <span>{item.timeLabel}</span>
-                      </div>
                     </div>
+                    {item.isFeedItem && !item.deletedByName && (
+                      <div className="mt-1 flex flex-wrap items-center gap-1">
+                        {item.myReaction && (
+                          <button
+                            type="button"
+                            onClick={() =>
+                              void toggleParentFeedReaction(
+                                item.id,
+                                item.myReaction!,
+                                item.myReaction,
+                              )
+                            }
+                            title="Remove reaction"
+                            aria-label={`Remove ${item.myReaction} reaction`}
+                            className="inline-flex items-center gap-1 rounded-full border border-gemini-border bg-gemini-surface px-2 py-0.5 text-xs transition hover:bg-gemini-hover"
+                          >
+                            <span>{item.myReaction}</span>
+                          </button>
+                        )}
+                        <button
+                          type="button"
+                          onClick={() =>
+                            setOpenFeedReactionId((prev) => (prev === item.id ? null : item.id))
+                          }
+                          title="React"
+                          aria-label="React to feed update"
+                          className="inline-flex h-6 w-6 items-center justify-center rounded-full text-gemini-muted transition hover:bg-gemini-surface hover:text-gemini-text"
+                        >
+                          <Icon name="add_reaction" size={14} />
+                        </button>
+                        {openFeedReactionId === item.id && (
+                          <div className="inline-flex items-center gap-1 rounded-full border border-gemini-border bg-gemini-elevated px-2 py-0.5 shadow-sm">
+                            {['❤️', '👍', '😊', '🎉', '🙏'].map((emoji) => (
+                              <button
+                                key={emoji}
+                                type="button"
+                                onClick={() =>
+                                  void toggleParentFeedReaction(
+                                    item.id,
+                                    emoji,
+                                    item.myReaction,
+                                  )
+                                }
+                                className={`rounded-full px-1 py-0.5 text-sm transition hover:scale-110 ${
+                                  item.myReaction === emoji ? 'bg-gemini-surface' : ''
+                                }`}
+                              >
+                                {emoji}
+                              </button>
+                            ))}
+                          </div>
+                        )}
+                      </div>
+                    )}
                   </div>
                 )}
               </React.Fragment>
@@ -977,7 +1115,7 @@ export default function FamilyPortalPage() {
                 orderId: order.order_id,
                 amountMinor: order.amount_minor,
                 currency: order.currency,
-                title: 'Xorbay Play School',
+                title: 'Kindernest',
                 description,
                 prefillName: sess.fullName ?? undefined,
               });
@@ -1302,7 +1440,7 @@ export default function FamilyPortalPage() {
                 </div>
                 <div className="min-w-0 flex-1">
                   <div className="flex items-center justify-between">
-                    <span className="truncate text-sm font-semibold">Teacher / Staff</span>
+                    <span className="truncate text-sm font-semibold">Teacher</span>
                   </div>
                   <p
                     className={`truncate text-xs ${
@@ -1333,12 +1471,12 @@ export default function FamilyPortalPage() {
                 </div>
                 <div>
                   <div className="text-sm font-bold text-gemini-text">
-                    {activeChannel === 'ADMIN' ? 'School Admin' : 'Teacher / Staff'}
+                    {activeChannel === 'ADMIN' ? 'School Admin' : 'Teacher'}
                     {activeThread?.student_name ? ` · ${activeThread.student_name}` : ''}
                   </div>
                   <div className="flex items-center gap-1.5 text-[11px] text-emerald-600 dark:text-emerald-400">
                     <span className="h-2 w-2 rounded-full bg-emerald-500" />
-                    <span>Both parents &amp; {activeChannel === 'ADMIN' ? 'Admin' : 'Teacher / Staff'}</span>
+                    <span>Both parents &amp; {activeChannel === 'ADMIN' ? 'Admin' : 'Teacher'}</span>
                   </div>
                 </div>
               </div>
@@ -1382,33 +1520,92 @@ export default function FamilyPortalPage() {
                         </span>
                       </div>
                       {(() => {
+                        let photoUrl: string | null = null;
+                        let textBody = m.body;
                         if (m.body.startsWith('[PHOTO:')) {
                           const endIdx = m.body.indexOf(']');
                           if (endIdx > 7) {
-                            const url = m.body.slice(7, endIdx);
-                            const caption = m.body.slice(endIdx + 1).trim();
-                            return (
-                              <>
-                                <img
-                                  src={url}
-                                  alt="Shared photo"
-                                  className="mb-1.5 max-h-56 w-full rounded-xl object-cover"
-                                />
-                                {caption && <div className="leading-snug">{caption}</div>}
-                              </>
-                            );
+                            photoUrl = m.body.slice(7, endIdx);
+                            textBody = m.body.slice(endIdx + 1).trim();
                           }
                         }
-                        return <div className="leading-snug">{m.body}</div>;
+                        return (
+                          <>
+                            {photoUrl && (
+                              <img
+                                src={photoUrl}
+                                alt="Shared photo"
+                                className="mb-1.5 max-h-56 w-full rounded-xl object-cover"
+                              />
+                            )}
+                            <div className="flex flex-wrap items-end gap-x-2.5 gap-y-0.5">
+                              {textBody && <span className="leading-snug">{textBody}</span>}
+                              <span
+                                className={`ml-auto flex shrink-0 items-center gap-1 self-end pb-[1px] text-[10px] leading-none ${
+                                  m.is_mine ? 'text-white/75' : 'text-gemini-muted'
+                                }`}
+                              >
+                                <span>{formatTime(m.createdAt)}</span>
+                                {m.is_mine && <Icon name="done_all" size={13} />}
+                              </span>
+                            </div>
+                          </>
+                        );
                       })()}
-                      <div
-                        className={`mt-1 flex items-center justify-end gap-1 text-[10px] ${
-                          m.is_mine ? 'text-white/75' : 'text-gemini-muted'
-                        }`}
+                    </div>
+                    <div
+                      className={`mt-1 flex flex-wrap items-center gap-1 ${
+                        m.is_mine ? 'justify-end' : 'justify-start'
+                      }`}
+                    >
+                      {'my_reaction' in m && m.my_reaction && (
+                        <button
+                          type="button"
+                          onClick={() =>
+                            void toggleParentReaction(m.id, m.my_reaction!, m.my_reaction)
+                          }
+                          title="Remove reaction"
+                          aria-label={`Remove ${m.my_reaction} reaction`}
+                          className="inline-flex items-center gap-1 rounded-full border border-gemini-border bg-gemini-surface px-2 py-0.5 text-xs transition hover:bg-gemini-hover"
+                        >
+                          <span>{m.my_reaction}</span>
+                        </button>
+                      )}
+                      <button
+                        type="button"
+                        onClick={() =>
+                          setOpenReactionMsgId((prev) => (prev === m.id ? null : m.id))
+                        }
+                        title="React"
+                        aria-label="React to message"
+                        className="inline-flex h-6 w-6 items-center justify-center rounded-full text-gemini-muted transition hover:bg-gemini-surface hover:text-gemini-text"
                       >
-                        <span>{formatTime(m.createdAt)}</span>
-                        {m.is_mine && <Icon name="done_all" size={13} />}
-                      </div>
+                        <Icon name="add_reaction" size={14} />
+                      </button>
+                      {openReactionMsgId === m.id && (
+                        <div className="inline-flex items-center gap-1 rounded-full border border-gemini-border bg-gemini-elevated px-2 py-0.5 shadow-sm">
+                          {['❤️', '👍', '😊', '🎉', '🙏'].map((emoji) => (
+                            <button
+                              key={emoji}
+                              type="button"
+                              onClick={() =>
+                                void toggleParentReaction(
+                                  m.id,
+                                  emoji,
+                                  'my_reaction' in m ? m.my_reaction : null,
+                                )
+                              }
+                              className={`rounded-full px-1 py-0.5 text-sm transition hover:scale-110 ${
+                                'my_reaction' in m && m.my_reaction === emoji
+                                  ? 'bg-gemini-surface'
+                                  : ''
+                              }`}
+                            >
+                              {emoji}
+                            </button>
+                          ))}
+                        </div>
+                      )}
                     </div>
                   </div>
                 ))
@@ -1471,7 +1668,7 @@ export default function FamilyPortalPage() {
                 placeholder={
                   activeChannel === 'ADMIN'
                     ? 'Type a message to School Admin...'
-                    : 'Type a message to Teacher / Staff...'
+                    : 'Type a message to Teacher...'
                 }
                 className="min-w-0 flex-1 rounded-full border border-gemini-border bg-gemini-surfaceAlt px-4 py-2.5 text-sm text-gemini-text placeholder:text-gemini-muted focus:border-gemini-primary focus:outline-none"
               />
@@ -1577,13 +1774,18 @@ export default function FamilyPortalPage() {
 
             {/* Custom Parent Notes */}
             <div className="rounded-2xl border border-gemini-border bg-gemini-elevated p-4">
-              <div className="text-xs font-semibold uppercase tracking-wider text-gemini-muted">
-                Additional Notes for Teachers
+              <div className="flex items-center justify-between gap-2">
+                <div className="text-xs font-semibold uppercase tracking-wider text-gemini-muted">
+                  Additional Notes for Teachers
+                </div>
+                <span className="font-mono text-[11px] text-gemini-muted">
+                  {newParentNote.length}/50
+                </span>
               </div>
               <form
                 onSubmit={(e) => {
                   e.preventDefault();
-                  const text = newParentNote.trim();
+                  const text = newParentNote.trim().slice(0, 50);
                   if (!text) return;
                   const timeStr = new Date().toLocaleTimeString('en-US', {
                     hour: '2-digit',
@@ -1606,9 +1808,10 @@ export default function FamilyPortalPage() {
               >
                 <input
                   type="text"
+                  maxLength={50}
                   value={newParentNote}
-                  onChange={(e) => setNewParentNote(e.target.value)}
-                  placeholder="Add a note for teachers (e.g. slept late, extra water)..."
+                  onChange={(e) => setNewParentNote(e.target.value.slice(0, 50))}
+                  placeholder="Add a note for teachers (max 50 chars)..."
                   className="min-w-0 flex-1 rounded-full border border-gemini-border bg-gemini-surfaceAlt px-4 py-2 text-sm focus:border-gemini-primary focus:outline-none"
                 />
                 <button
@@ -1733,17 +1936,224 @@ export default function FamilyPortalPage() {
         </div>
       )}
 
-      {tab === 'learning' && (
-        <div className="space-y-4">
-          <h1 className="google-sans-flex text-2xl font-normal">Menu & Weekly Plan</h1>
-          <div className="rounded-3xl border border-gemini-border bg-gemini-surfaceAlt p-5 text-sm">
-            <div className="font-medium">This Week: Colours & Shapes</div>
-            <p className="mt-1 text-gemini-muted">
-              Peanut and dairy items are automatically flagged for Samarth.
-            </p>
+      {tab === 'learning' && (() => {
+        const todayName = new Date().toLocaleDateString('en-US', { weekday: 'long' });
+        const storageKey = `kindernest_tiffin_plan_${primaryChild?.id || 'default'}`;
+        const persistTiffin = (next: Record<WeekDay, TiffinItem[]>) => {
+          setTiffinPlan(next);
+          try {
+            window.localStorage.setItem(storageKey, JSON.stringify(next));
+          } catch {
+            // Ignore storage quota errors
+          }
+        };
+
+        const addTiffinItem = (day: WeekDay) => {
+          const text = (tiffinInputs[day] ?? '').trim();
+          if (!text) return;
+          const next: Record<WeekDay, TiffinItem[]> = {
+            ...tiffinPlan,
+            [day]: [...(tiffinPlan[day] ?? []), { id: `tf-${Date.now()}`, name: text }],
+          };
+          persistTiffin(next);
+          setTiffinInputs((prev) => ({ ...prev, [day]: '' }));
+          notify(`Added to ${day}'s tiffin.`);
+        };
+
+        const saveEditedTiffin = () => {
+          if (!editingTiffin) return;
+          const text = editingTiffin.name.trim();
+          if (!text) return;
+          const next: Record<WeekDay, TiffinItem[]> = {
+            ...tiffinPlan,
+            [editingTiffin.day]: (tiffinPlan[editingTiffin.day] ?? []).map((item) =>
+              item.id === editingTiffin.id ? { ...item, name: text } : item,
+            ),
+          };
+          persistTiffin(next);
+          setEditingTiffin(null);
+          notify('Tiffin item updated.');
+        };
+
+        const removeTiffinItem = (day: WeekDay, id: string) => {
+          const next: Record<WeekDay, TiffinItem[]> = {
+            ...tiffinPlan,
+            [day]: (tiffinPlan[day] ?? []).filter((item) => item.id !== id),
+          };
+          persistTiffin(next);
+          notify('Tiffin item removed.');
+        };
+
+        return (
+          <div className="space-y-5">
+            <div className="flex flex-wrap items-center justify-between gap-3">
+              <div>
+                <h1 className="google-sans-flex text-2xl font-normal">Menu &amp; Tiffin Plan</h1>
+                <p className="mt-1 text-xs text-gemini-muted">
+                  Plan what you pack in {childFullName}&apos;s tiffin from Monday to Sunday. You
+                  can add or edit any day anytime.
+                </p>
+              </div>
+            </div>
+
+            {primaryChild?.allergies && primaryChild.allergies.length > 0 && (
+              <div className="flex items-center gap-2 rounded-2xl border border-red-200 bg-red-50/70 px-4 py-2.5 text-xs text-allergy dark:border-red-900/40 dark:bg-red-950/30">
+                <Icon name="warning" size={16} />
+                <span>
+                  Allergy reminder for {childFullName}:{' '}
+                  <span className="font-semibold">{primaryChild.allergies.join(', ')}</span>
+                </span>
+              </div>
+            )}
+
+            <div className="grid gap-3 md:grid-cols-2">
+              {WEEK_DAYS.map((day) => {
+                const items = tiffinPlan[day] ?? [];
+                const isToday = day === todayName;
+                return (
+                  <div
+                    key={day}
+                    className={`flex flex-col justify-between rounded-3xl border p-4 ${
+                      isToday
+                        ? 'border-gemini-primary bg-gemini-surfaceAlt'
+                        : 'border-gemini-border bg-gemini-elevated'
+                    }`}
+                  >
+                    <div>
+                      <div className="flex items-center justify-between gap-2">
+                        <div className="flex items-center gap-2">
+                          <span className="text-sm font-semibold text-gemini-text">{day}</span>
+                          {isToday && (
+                            <span className="rounded-full bg-gemini-pill px-2.5 py-0.5 text-[10px] font-semibold text-gemini-pillText">
+                              Today
+                            </span>
+                          )}
+                        </div>
+                        <span className="font-mono text-[11px] text-gemini-muted">
+                          {items.length} {items.length === 1 ? 'item' : 'items'}
+                        </span>
+                      </div>
+
+                      {items.length === 0 ? (
+                        <p className="mt-3 text-xs text-gemini-muted">
+                          No tiffin items added for {day}.
+                        </p>
+                      ) : (
+                        <div className="mt-3 space-y-2">
+                          {items.map((item) => {
+                            const isEditing =
+                              editingTiffin?.day === day && editingTiffin?.id === item.id;
+                            return (
+                              <div
+                                key={item.id}
+                                className="flex items-center justify-between gap-2 rounded-2xl border border-gemini-border bg-gemini-bg px-3 py-2 text-xs"
+                              >
+                                {isEditing ? (
+                                  <form
+                                    onSubmit={(e) => {
+                                      e.preventDefault();
+                                      saveEditedTiffin();
+                                    }}
+                                    className="flex flex-1 items-center gap-1.5"
+                                  >
+                                    <input
+                                      type="text"
+                                      autoFocus
+                                      value={editingTiffin.name}
+                                      onChange={(e) =>
+                                        setEditingTiffin({
+                                          ...editingTiffin,
+                                          name: e.target.value,
+                                        })
+                                      }
+                                      className="min-w-0 flex-1 rounded-full border border-gemini-border bg-gemini-surfaceAlt px-3 py-1 text-xs focus:border-gemini-primary focus:outline-none"
+                                    />
+                                    <button
+                                      type="submit"
+                                      className="rounded-full bg-gemini-pill px-2.5 py-1 text-[11px] font-semibold text-gemini-pillText"
+                                    >
+                                      Save
+                                    </button>
+                                    <button
+                                      type="button"
+                                      onClick={() => setEditingTiffin(null)}
+                                      className="rounded-full px-2 py-1 text-[11px] text-gemini-muted hover:text-gemini-text"
+                                    >
+                                      Cancel
+                                    </button>
+                                  </form>
+                                ) : (
+                                  <>
+                                    <div className="flex min-w-0 items-center gap-2">
+                                      <Icon
+                                        name="lunch_dining"
+                                        size={15}
+                                        className="shrink-0 text-gemini-primary"
+                                      />
+                                      <span className="truncate font-medium text-gemini-text">
+                                        {item.name}
+                                      </span>
+                                    </div>
+                                    <div className="flex shrink-0 items-center gap-1">
+                                      <button
+                                        type="button"
+                                        onClick={() =>
+                                          setEditingTiffin({ day, id: item.id, name: item.name })
+                                        }
+                                        aria-label={`Edit ${item.name}`}
+                                        className="flex h-7 w-7 items-center justify-center rounded-full text-gemini-muted hover:bg-gemini-surface hover:text-gemini-text"
+                                      >
+                                        <Icon name="edit" size={14} />
+                                      </button>
+                                      <button
+                                        type="button"
+                                        onClick={() => removeTiffinItem(day, item.id)}
+                                        aria-label={`Remove ${item.name}`}
+                                        className="flex h-7 w-7 items-center justify-center rounded-full text-gemini-muted hover:bg-gemini-surface hover:text-allergy"
+                                      >
+                                        <Icon name="close" size={14} />
+                                      </button>
+                                    </div>
+                                  </>
+                                )}
+                              </div>
+                            );
+                          })}
+                        </div>
+                      )}
+                    </div>
+
+                    <form
+                      onSubmit={(e) => {
+                        e.preventDefault();
+                        addTiffinItem(day);
+                      }}
+                      className="mt-3 flex items-center gap-2"
+                    >
+                      <input
+                        type="text"
+                        placeholder={`Add tiffin for ${day}...`}
+                        value={tiffinInputs[day] ?? ''}
+                        onChange={(e) =>
+                          setTiffinInputs((prev) => ({ ...prev, [day]: e.target.value }))
+                        }
+                        className="min-w-0 flex-1 rounded-full border border-gemini-border bg-gemini-bg px-3.5 py-2 text-xs focus:border-gemini-primary focus:outline-none"
+                      />
+                      <button
+                        type="submit"
+                        disabled={!(tiffinInputs[day] ?? '').trim()}
+                        className="shrink-0 rounded-full bg-gemini-pill px-3.5 py-2 text-xs font-semibold text-gemini-pillText transition hover:opacity-90 disabled:opacity-50"
+                      >
+                        + Add
+                      </button>
+                    </form>
+                  </div>
+                );
+              })}
+            </div>
           </div>
-        </div>
-      )}
+        );
+      })()}
 
       {/* Modal: Add Pickup */}
       {modal === 'pickup' && (
@@ -1874,14 +2284,75 @@ export default function FamilyPortalPage() {
           onClick={() => setLightboxPhoto(null)}
           className="fixed inset-0 z-50 flex items-center justify-center bg-black/85 p-4 backdrop-blur-sm"
         >
-          <button
-            type="button"
-            onClick={() => setLightboxPhoto(null)}
-            aria-label="Close photo preview"
-            className="absolute right-4 top-4 flex h-10 w-10 items-center justify-center rounded-full bg-white/15 text-white hover:bg-white/25"
-          >
-            <Icon name="close" size={22} />
-          </button>
+          <div className="absolute right-4 top-4 flex items-center gap-2">
+            <button
+              type="button"
+              onClick={async (e) => {
+                e.stopPropagation();
+                try {
+                  const res = await fetch(lightboxPhoto);
+                  const blob = await res.blob();
+                  const objUrl = URL.createObjectURL(blob);
+                  const a = document.createElement('a');
+                  a.href = objUrl;
+                  a.download = 'kindernest-photo.jpg';
+                  document.body.appendChild(a);
+                  a.click();
+                  a.remove();
+                  URL.revokeObjectURL(objUrl);
+                } catch {
+                  window.open(lightboxPhoto, '_blank', 'noopener,noreferrer');
+                }
+              }}
+              aria-label="Download photo"
+              title="Download"
+              className="flex h-10 w-10 items-center justify-center rounded-full bg-white/15 text-white hover:bg-white/25"
+            >
+              <Icon name="download" size={20} />
+            </button>
+            <button
+              type="button"
+              onClick={async (e) => {
+                e.stopPropagation();
+                try {
+                  if (typeof navigator !== 'undefined' && navigator.share) {
+                    try {
+                      const res = await fetch(lightboxPhoto);
+                      const blob = await res.blob();
+                      const file = new File([blob], 'kindernest-photo.jpg', {
+                        type: blob.type || 'image/jpeg',
+                      });
+                      if (navigator.canShare?.({ files: [file] })) {
+                        await navigator.share({ title: 'Classroom Photo', files: [file] });
+                        return;
+                      }
+                    } catch {
+                      // Fall back to URL sharing
+                    }
+                    await navigator.share({ title: 'Classroom Photo', url: lightboxPhoto });
+                    return;
+                  }
+                  await navigator.clipboard?.writeText(lightboxPhoto);
+                  notify('Photo link copied to share!');
+                } catch {
+                  // Ignore cancel
+                }
+              }}
+              aria-label="Share photo"
+              title="Share"
+              className="flex h-10 w-10 items-center justify-center rounded-full bg-white/15 text-white hover:bg-white/25"
+            >
+              <Icon name="share" size={20} />
+            </button>
+            <button
+              type="button"
+              onClick={() => setLightboxPhoto(null)}
+              aria-label="Close photo preview"
+              className="flex h-10 w-10 items-center justify-center rounded-full bg-white/15 text-white hover:bg-white/25"
+            >
+              <Icon name="close" size={22} />
+            </button>
+          </div>
           {canNav && (
             <button
               type="button"

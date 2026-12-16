@@ -674,10 +674,41 @@ model Message {
   deletedAt      DateTime? @map("deleted_at")
   createdAt      DateTime  @default(now()) @map("created_at")
 
-  thread Thread @relation(fields: [threadId], references: [id])
+  thread    Thread            @relation(fields: [threadId], references: [id])
+  reactions MessageReaction[]
 
   @@index([threadId, createdAt])
   @@map("messages")
+}
+
+model MessageReaction {
+  id             String   @id @default(uuid()) @db.Uuid
+  organizationId String   @map("organization_id") @db.Uuid
+  branchId       String   @map("branch_id") @db.Uuid
+  messageId      String   @map("message_id") @db.Uuid
+  userId         String   @map("user_id") @db.Uuid
+  emoji          String   @db.VarChar(16)
+  createdAt      DateTime @default(now()) @map("created_at")
+
+  message Message @relation(fields: [messageId], references: [id], onDelete: Cascade)
+
+  @@unique([messageId, userId])
+  @@index([messageId])
+  @@map("message_reactions")
+}
+
+model FeedReaction {
+  id             String   @id @default(uuid()) @db.Uuid
+  organizationId String   @map("organization_id") @db.Uuid
+  branchId       String   @map("branch_id") @db.Uuid
+  targetId       String   @map("target_id") @db.Uuid
+  userId         String   @map("user_id") @db.Uuid
+  emoji          String   @db.VarChar(16)
+  createdAt      DateTime @default(now()) @map("created_at")
+
+  @@unique([targetId, userId])
+  @@index([targetId])
+  @@map("feed_reactions")
 }
 
 model AuditLog {

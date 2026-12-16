@@ -47,32 +47,83 @@ export function setSession(patch: Partial<DevSession>) {
   window.localStorage.setItem('xorbay_session', JSON.stringify(next));
 }
 
-let inFlightRefresh: Promise<string | null> | null = null;
+let inFlightRefresh: Promise<{ token: string | null; unauthorized: boolean }> | null = null;
+let lastFailedRefreshToken: string | null = null;
 
-async function refreshAccessToken(): Promise<string | null> {
-  if (typeof window === 'undefined') return null;
+function isTokenExpiringSoon(token: string, bufferSeconds = 60): boolean {
+  try {
+    const base64 = token.split('.')[1]?.replace(/-/g, '+').replace(/_/g, '/');
+    if (!base64) return false;
+    const payload = JSON.parse(atob(base64)) as { exp?: number };
+    if (typeof payload.exp !== 'number') return false;
+    return payload.exp - Math.floor(Date.now() / 1000) <= bufferSeconds;
+  } catch {
+    return false;
+  }
+}
+
+async function refreshAccessToken(
+  staleToken?: string,
+): Promise<{ token: string | null; unauthorized: boolean }> {
+  if (typeof window === 'undefined') return { token: null, unauthorized: false };
+
+  const current = getSession();
+  if (staleToken && current.token && current.token !== staleToken) {
+    return { token: current.token, unauthorized: false };
+  }
+
   if (inFlightRefresh) return inFlightRefresh;
 
-  const session = getSession();
-  if (!session.refreshToken) return null;
+  if (!current.refreshToken) {
+    return { token: null, unauthorized: true };
+  }
+
+  if (lastFailedRefreshToken === current.refreshToken) {
+    return { token: null, unauthorized: true };
+  }
 
   inFlightRefresh = (async () => {
     try {
+      const latest = getSession();
+      if (staleToken && latest.token && latest.token !== staleToken) {
+        return { token: latest.token, unauthorized: false };
+      }
+      if (!latest.refreshToken) {
+        return { token: null, unauthorized: true };
+      }
+
       const res = await fetch(`${API_BASE}/auth/refresh`, {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ refresh_token: session.refreshToken }),
+        body: JSON.stringify({ refresh_token: latest.refreshToken }),
       });
-      if (!res.ok) return null;
+
+      if (res.status === 401) {
+        // Another tab may have already rotated the refresh token in localStorage
+        const after = getSession();
+        if (after.token && after.token !== staleToken && after.refreshToken !== latest.refreshToken) {
+          return { token: after.token, unauthorized: false };
+        }
+        lastFailedRefreshToken = latest.refreshToken;
+        return { token: null, unauthorized: true };
+      }
+
+      if (!res.ok) {
+        return { token: null, unauthorized: false };
+      }
+
       const data = (await res.json()) as { access_token?: string; refresh_token?: string };
-      if (!data.access_token) return null;
+      if (!data.access_token) {
+        return { token: null, unauthorized: false };
+      }
+
       setSession({
         token: data.access_token,
         ...(data.refresh_token ? { refreshToken: data.refresh_token } : {}),
       });
-      return data.access_token;
+      return { token: data.access_token, unauthorized: false };
     } catch {
-      return null;
+      return { token: null, unauthorized: false };
     } finally {
       inFlightRefresh = null;
     }
@@ -86,12 +137,32 @@ export async function apiFetch<T>(
   options: RequestInit & { roleOverride?: PortalRole } = {},
 ): Promise<T> {
   const session = getSession();
+  const isAuthEndpoint =
+    path.startsWith('/auth/refresh') ||
+    path.startsWith('/auth/login') ||
+    path.startsWith('/auth/otp') ||
+    path.startsWith('/auth/change-password');
+
+  let activeSessionToken = session.token;
+  if (
+    activeSessionToken &&
+    session.refreshToken &&
+    !isAuthEndpoint &&
+    typeof window !== 'undefined' &&
+    isTokenExpiringSoon(activeSessionToken)
+  ) {
+    const proactive = await refreshAccessToken(activeSessionToken);
+    if (proactive.token) {
+      activeSessionToken = proactive.token;
+    }
+  }
+
   const buildHeaders = (tokenOverride?: string) => {
     const headers = new Headers(options.headers);
     if (options.body !== undefined) {
       headers.set('Content-Type', 'application/json');
     }
-    const activeToken = tokenOverride ?? session.token;
+    const activeToken = tokenOverride ?? activeSessionToken;
     if (activeToken) {
       headers.set('Authorization', `Bearer ${activeToken}`);
     } else {
@@ -108,24 +179,33 @@ export async function apiFetch<T>(
     headers: buildHeaders(),
   });
 
+  let refreshUnauthorized = false;
+
   if (
     res.status === 401 &&
-    session.token &&
-    !path.startsWith('/auth/refresh') &&
-    !path.startsWith('/auth/login') &&
+    activeSessionToken &&
+    !isAuthEndpoint &&
     typeof window !== 'undefined'
   ) {
-    const nextToken = await refreshAccessToken();
-    if (nextToken) {
+    const refreshed = await refreshAccessToken(activeSessionToken);
+    refreshUnauthorized = refreshed.unauthorized;
+    if (refreshed.token) {
+      activeSessionToken = refreshed.token;
       res = await fetch(`${API_BASE}${path}`, {
         ...options,
-        headers: buildHeaders(nextToken),
+        headers: buildHeaders(refreshed.token),
       });
     }
   }
 
   if (!res.ok) {
-    if (res.status === 401 && session.token && typeof window !== 'undefined') {
+    if (
+      res.status === 401 &&
+      activeSessionToken &&
+      !isAuthEndpoint &&
+      refreshUnauthorized &&
+      typeof window !== 'undefined'
+    ) {
       window.localStorage.removeItem('xorbay_session');
       if (!window.location.pathname.startsWith('/login')) {
         window.location.href = '/login';

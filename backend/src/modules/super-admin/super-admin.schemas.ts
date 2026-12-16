@@ -16,6 +16,7 @@ export const OnboardSchoolSchema = z.object({
   quiet_hours_start: z.string().default('21:00'),
   quiet_hours_end: z.string().default('07:00'),
   rooms: z.array(OnboardRoomSchema).default([]),
+  logo_url: z.string().optional(),
   admin_name: z.string().min(2),
   admin_email: z.string().email(),
   admin_password: z.string().min(6),
@@ -24,6 +25,10 @@ export const OnboardSchoolSchema = z.object({
 export const CreateBranchSchema = z.object({
   name: z.string().min(2),
   quick_scan: z.boolean().default(true),
+});
+
+export const UpdateSchoolLogoSchema = z.object({
+  logo_url: z.string(),
 });
 
 export const CreateGlobalUserSchema = z.object({

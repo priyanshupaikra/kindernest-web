@@ -5,6 +5,7 @@ import { AuditService } from '../../common/audit/audit.service';
 import { ApiException } from '../../common/errors/api-error';
 import { TenantContext } from '../../common/middleware/tenant-context.middleware';
 import { generateClassCode, generateStudentCode, hashSecret } from '../../common/security/crypto.util';
+import { StorageService } from '../../common/storage/storage.service';
 import { PrismaService } from '../../prisma/prisma.service';
 
 export interface ClassFeeItem {
@@ -21,6 +22,7 @@ export class AdminService {
   constructor(
     private readonly prisma: PrismaService,
     private readonly audit: AuditService,
+    private readonly storage?: StorageService,
   ) {}
 
   async getActivitiesSummary(ctx: TenantContext, dateParam?: string) {
@@ -915,17 +917,26 @@ export class AdminService {
           });
 
       const saved = ((branch?.settings ?? {}) as Record<string, unknown>) || {};
+      const logoUrl = this.storage
+        ? await this.storage.refreshUrlIfManaged(saved.logo_url)
+        : typeof saved.logo_url === 'string'
+          ? saved.logo_url
+          : '';
+      const signatureUrl = this.storage
+        ? await this.storage.refreshUrlIfManaged(saved.owner_signature_url)
+        : typeof saved.owner_signature_url === 'string'
+          ? saved.owner_signature_url
+          : '';
       return {
         school_name: org?.name ?? 'Xorbay Play',
         branch_name: branch?.name ?? 'Main Campus',
         currency: org?.currency ?? 'INR',
         timezone: org?.timezone ?? 'Asia/Kolkata',
         settings: {
-          logo_url: typeof saved.logo_url === 'string' ? saved.logo_url : '',
+          logo_url: logoUrl,
           tagline: typeof saved.tagline === 'string' ? saved.tagline : 'Learn • Play • Grow',
           owner_name: typeof saved.owner_name === 'string' ? saved.owner_name : '',
-          owner_signature_url:
-            typeof saved.owner_signature_url === 'string' ? saved.owner_signature_url : '',
+          owner_signature_url: signatureUrl,
           email: typeof saved.email === 'string' ? saved.email : '',
           phone: typeof saved.phone === 'string' ? saved.phone : '',
           website: typeof saved.website === 'string' ? saved.website : '',

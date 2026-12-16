@@ -13,14 +13,57 @@ const BroadcastComposer = dynamic(
   {
     ssr: false,
     loading: () => (
-      <div className="rounded-3xl border border-gemini-border bg-gemini-surfaceAlt p-6 text-xs text-gemini-muted">
-        Loading broadcast composer...
+      <div className="animate-pulse space-y-4">
+        <div className="h-8 w-44 rounded-full bg-gemini-surface" />
+        <div className="rounded-3xl border border-gemini-border bg-gemini-surfaceAlt p-6 space-y-4">
+          <div className="flex gap-2">
+            <div className="h-8 w-24 rounded-full bg-gemini-surface" />
+            <div className="h-8 w-24 rounded-full bg-gemini-surface" />
+            <div className="h-8 w-28 rounded-full bg-gemini-surface" />
+          </div>
+          <div className="h-11 w-full rounded-2xl bg-gemini-surface" />
+          <div className="h-28 w-full rounded-2xl bg-gemini-surface" />
+          <div className="h-11 w-36 rounded-full bg-gemini-surface" />
+        </div>
       </div>
     ),
   },
 );
 
-type SuperTab = 'overview' | 'schools' | 'broadcast' | 'audit' | 'profile';
+const StaffChatInbox = dynamic(
+  () => import('../../components/StaffChatInbox').then((m) => m.StaffChatInbox),
+  {
+    ssr: false,
+    loading: () => (
+      <div className="flex h-full w-full animate-pulse flex-col sm:flex-row">
+        <div className="w-full space-y-3 border-b border-gemini-border p-4 sm:w-72 sm:border-b-0 sm:border-r">
+          <div className="h-6 w-32 rounded-full bg-gemini-surface" />
+          {[1, 2, 3, 4].map((i) => (
+            <div key={i} className="flex items-center gap-3 rounded-2xl p-2">
+              <div className="h-10 w-10 shrink-0 rounded-full bg-gemini-surface" />
+              <div className="flex-1 space-y-2">
+                <div className="h-3.5 w-28 rounded-full bg-gemini-surface" />
+                <div className="h-2.5 w-20 rounded-full bg-gemini-surface" />
+              </div>
+            </div>
+          ))}
+        </div>
+        <div className="flex flex-1 flex-col justify-between p-5">
+          <div className="flex items-center gap-3">
+            <div className="h-10 w-10 rounded-full bg-gemini-surface" />
+            <div className="space-y-2">
+              <div className="h-4 w-40 rounded-full bg-gemini-surface" />
+              <div className="h-3 w-24 rounded-full bg-gemini-surface" />
+            </div>
+          </div>
+          <div className="h-11 w-full rounded-full bg-gemini-surface" />
+        </div>
+      </div>
+    ),
+  },
+);
+
+type SuperTab = 'overview' | 'schools' | 'messages' | 'broadcast' | 'audit' | 'profile';
 type SuperModal = null | 'onboard' | 'branch' | 'user';
 
 function generateAdminPassword(): string {
@@ -64,6 +107,7 @@ interface SchoolItem {
   region_pack: string;
   timezone: string;
   currency: string;
+  logo_url?: string;
   branches: Array<{
     id: string;
     name: string;
@@ -103,6 +147,7 @@ export default function SuperAdminPage() {
     setTimeout(() => setCopiedCode((prev) => (prev === code ? null : prev)), 2000);
   };
   const [tab, setTab] = useState<SuperTab>('overview');
+  const [msgChannel, setMsgChannel] = useState<'parent' | 'staff'>('parent');
   const [selectedSchoolId, setSelectedSchoolId] = useState<string | null>(null);
   const [schoolDetailTab, setSchoolDetailTab] = useState<'rooms' | 'students' | 'parents' | 'staff' | 'invoices'>('rooms');
   const [selectedSuperRoomId, setSelectedSuperRoomId] = useState<string | null>(null);
@@ -117,6 +162,10 @@ export default function SuperAdminPage() {
     password: string;
   } | null>(null);
   const [adminTitle, setAdminTitle] = useState<'Director' | 'Founder' | 'Principal'>('Director');
+  const [brokenLogos, setBrokenLogos] = useState<Record<string, boolean>>({});
+  const [regenModalSchool, setRegenModalSchool] = useState<{ id: string; name: string } | null>(null);
+  const [regenConfirmText, setRegenConfirmText] = useState('');
+  const [regenBusy, setRegenBusy] = useState(false);
 
   // 3-Step Play School Onboarding State
   const [onboardStep, setOnboardStep] = useState<1 | 2>(1);
@@ -129,6 +178,7 @@ export default function SuperAdminPage() {
     quiet_hours_start: '21:00',
     quiet_hours_end: '07:00',
     rooms: [] as Array<{ name: string; age_band: string; capacity: number; max_ratio: number }>,
+    logo_url: '',
     admin_name: '',
     admin_email: '',
     admin_password: generateAdminPassword(),
@@ -237,6 +287,7 @@ export default function SuperAdminPage() {
         quiet_hours_start: '21:00',
         quiet_hours_end: '07:00',
         rooms: [],
+        logo_url: '',
         admin_name: '',
         admin_email: '',
         admin_password: generateAdminPassword(),
@@ -313,6 +364,7 @@ export default function SuperAdminPage() {
   const navItems: Array<{ id: SuperTab; label: string; icon: string; count?: number }> = [
     { id: 'overview', label: 'Overview', icon: 'dashboard' },
     { id: 'schools', label: 'Play Schools', icon: 'apartment', count: schools.length },
+    { id: 'messages', label: 'Messaging', icon: 'chat_bubble_outline' },
     { id: 'broadcast', label: 'Broadcast', icon: 'campaign' },
     { id: 'audit', label: 'Activity Log', icon: 'history', count: logs.length },
     { id: 'profile', label: 'Profile', icon: 'account_circle' },
@@ -325,6 +377,7 @@ export default function SuperAdminPage() {
       searchPlaceholder="Search schools, students, parents..."
       searchValue={search}
       onSearchChange={setSearch}
+      flush={tab === 'messages'}
       leftTitle="Platform"
       leftCollapsedItems={[
         {
@@ -456,35 +509,34 @@ export default function SuperAdminPage() {
                 Live numbers across all onboarded play schools.
               </p>
             </div>
-            <button
-              type="button"
-              onClick={() => {
-                setOnboardStep(1);
-                setModal('onboard');
-              }}
-              className="inline-flex min-h-[44px] items-center gap-2 rounded-full bg-gemini-pill px-5 text-sm font-medium text-gemini-pillText"
-            >
-              <Icon name="add" size={18} />
-              <span>Onboard Play School</span>
-            </button>
           </div>
 
           <div className="grid gap-4 sm:grid-cols-2 lg:grid-cols-3">
-            {[
-              { label: 'Play Schools', value: kpis.organizations, icon: 'apartment' },
-              { label: 'Classes', value: kpis.rooms, icon: 'meeting_room' },
-              { label: 'Students', value: kpis.students, icon: 'child_care' },
-              { label: 'Total Users', value: kpis.users, icon: 'group' },
-              { label: 'Invoices', value: kpis.invoices, icon: 'receipt_long' },
-            ].map((stat) => (
-              <div key={stat.label} className="rounded-3xl bg-gemini-surface p-5">
-                <div className="flex items-center justify-between text-xs text-gemini-muted">
-                  <span>{stat.label}</span>
-                  <Icon name={stat.icon} size={18} className="text-gemini-primary" />
-                </div>
-                <div className="mt-2 font-mono text-3xl font-medium">{stat.value}</div>
-              </div>
-            ))}
+            {overviewQuery.isLoading
+              ? [1, 2, 3, 4, 5].map((i) => (
+                  <div key={i} className="animate-pulse rounded-3xl bg-gemini-surface p-5">
+                    <div className="flex items-center justify-between">
+                      <div className="h-3.5 w-24 rounded-full bg-gemini-border/60" />
+                      <div className="h-5 w-5 rounded-full bg-gemini-border/60" />
+                    </div>
+                    <div className="mt-3 h-8 w-16 rounded-xl bg-gemini-border/60" />
+                  </div>
+                ))
+              : [
+                  { label: 'Play Schools', value: kpis.organizations, icon: 'apartment' },
+                  { label: 'Classes', value: kpis.rooms, icon: 'meeting_room' },
+                  { label: 'Students', value: kpis.students, icon: 'child_care' },
+                  { label: 'Total Users', value: kpis.users, icon: 'group' },
+                  { label: 'Invoices', value: kpis.invoices, icon: 'receipt_long' },
+                ].map((stat) => (
+                  <div key={stat.label} className="rounded-3xl bg-gemini-surface p-5">
+                    <div className="flex items-center justify-between text-xs text-gemini-muted">
+                      <span>{stat.label}</span>
+                      <Icon name={stat.icon} size={18} className="text-gemini-primary" />
+                    </div>
+                    <div className="mt-2 font-mono text-3xl font-medium">{stat.value}</div>
+                  </div>
+                ))}
           </div>
         </div>
       )}
@@ -507,6 +559,20 @@ export default function SuperAdminPage() {
                   >
                     <Icon name="arrow_back" size={18} />
                   </button>
+                  <div className="flex h-11 w-11 shrink-0 items-center justify-center overflow-hidden rounded-full border border-gemini-border bg-gemini-surface">
+                    {activeSchool.logo_url && !brokenLogos[activeSchool.id] ? (
+                      <img
+                        src={activeSchool.logo_url}
+                        alt={activeSchool.name}
+                        onError={() =>
+                          setBrokenLogos((prev) => ({ ...prev, [activeSchool.id]: true }))
+                        }
+                        className="h-full w-full object-cover"
+                      />
+                    ) : (
+                      <Icon name="apartment" size={20} className="text-gemini-primary" />
+                    )}
+                  </div>
                   <div>
                     <h1 className="google-sans-flex text-2xl font-normal">{activeSchool.name}</h1>
                     <p className="text-xs text-gemini-muted">
@@ -516,6 +582,50 @@ export default function SuperAdminPage() {
                   </div>
                 </div>
                 <div className="flex flex-wrap items-center gap-2">
+                  <label className="inline-flex cursor-pointer items-center gap-1.5 rounded-full border border-gemini-border bg-gemini-surface px-4 py-2 text-xs font-medium text-gemini-text hover:bg-gemini-hover">
+                    <Icon name="upload" size={15} />
+                    <span>{activeSchool.logo_url ? 'Change Logo' : 'Upload Logo'}</span>
+                    <input
+                      type="file"
+                      accept="image/*"
+                      className="hidden"
+                      onChange={(e) => {
+                        const file = e.target.files?.[0];
+                        if (!file) return;
+                        e.target.value = '';
+                        const reader = new FileReader();
+                        reader.onload = async () => {
+                          if (typeof reader.result !== 'string') return;
+                          try {
+                            await apiFetch(`/super-admin/schools/${activeSchool.id}/logo`, {
+                              method: 'PATCH',
+                              roleOverride: 'HQ_SUPER_ADMIN',
+                              body: JSON.stringify({ logo_url: reader.result }),
+                            });
+                            refreshAll();
+                            notify('ok', 'School logo updated.');
+                          } catch (err) {
+                            notify(
+                              'err',
+                              err instanceof Error ? err.message : 'Could not update school logo.',
+                            );
+                          }
+                        };
+                        reader.readAsDataURL(file);
+                      }}
+                    />
+                  </label>
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setRegenConfirmText('');
+                      setRegenModalSchool({ id: activeSchool.id, name: activeSchool.name });
+                    }}
+                    className="inline-flex items-center gap-1.5 rounded-full border border-gemini-border bg-gemini-surface px-4 py-2 text-xs font-medium text-gemini-text hover:bg-gemini-hover"
+                  >
+                    <Icon name="key" size={15} />
+                    <span>Regenerate Admin Password</span>
+                  </button>
                   <button
                     type="button"
                     onClick={() => {
@@ -602,6 +712,23 @@ export default function SuperAdminPage() {
                   </button>
                 ))}
               </div>
+
+              {schoolDataQuery.isLoading && schoolDetailTab !== 'rooms' && (
+                <div className="animate-pulse space-y-2">
+                  {[1, 2, 3, 4].map((i) => (
+                    <div
+                      key={i}
+                      className="flex items-center justify-between rounded-2xl border border-gemini-border bg-gemini-surfaceAlt px-4 py-3.5"
+                    >
+                      <div className="space-y-2">
+                        <div className="h-4 w-40 rounded-full bg-gemini-surface" />
+                        <div className="h-3 w-28 rounded-full bg-gemini-surface" />
+                      </div>
+                      <div className="h-6 w-16 rounded-full bg-gemini-surface" />
+                    </div>
+                  ))}
+                </div>
+              )}
 
               {schoolDetailTab === 'rooms' && (() => {
                 const q = search.trim().toLowerCase();
@@ -915,35 +1042,109 @@ export default function SuperAdminPage() {
           </div>
 
           <div className="grid gap-3 sm:grid-cols-2">
-            {schools
-              .filter((s) => s.name.toLowerCase().includes(search.toLowerCase()))
-              .map((school) => {
-                const roomCount = school.branches.reduce((acc, b) => acc + b.room_count, 0);
-                const studentCount = school.branches.reduce((acc, b) => acc + b.student_count, 0);
-                const memberCount = school.branches.reduce((acc, b) => acc + b.staff_and_member_count, 0);
-                return (
+            {schoolsQuery.isLoading
+              ? [1, 2, 3, 4].map((i) => (
                   <div
-                    key={school.id}
-                    onClick={() => {
-                      setSelectedSchoolId(school.id);
-                      setSchoolDetailTab('rooms');
-                    }}
-                    className="flex cursor-pointer items-center justify-between gap-3 rounded-3xl border border-gemini-border bg-gemini-surfaceAlt p-5 transition hover:border-gemini-primary"
+                    key={i}
+                    className="flex animate-pulse items-center justify-between gap-3 rounded-3xl border border-gemini-border bg-gemini-surfaceAlt p-5"
                   >
-                    <div>
-                      <div className="text-lg font-medium">{school.name}</div>
-                      <div className="mt-1 text-xs text-gemini-muted">
-                        {roomCount} classes · {studentCount} students · {memberCount} members
-                      </div>
+                    <div className="space-y-2.5">
+                      <div className="h-5 w-40 rounded-full bg-gemini-surface" />
+                      <div className="h-3 w-52 rounded-full bg-gemini-surface" />
                     </div>
-                    <Icon name="chevron_right" size={20} className="shrink-0 text-gemini-muted" />
+                    <div className="h-5 w-5 rounded-full bg-gemini-surface" />
                   </div>
-                );
-              })}
+                ))
+              : schools
+                  .filter((s) => s.name.toLowerCase().includes(search.toLowerCase()))
+                  .map((school) => {
+                    const roomCount = school.branches.reduce((acc, b) => acc + b.room_count, 0);
+                    const studentCount = school.branches.reduce((acc, b) => acc + b.student_count, 0);
+                    const memberCount = school.branches.reduce((acc, b) => acc + b.staff_and_member_count, 0);
+                    return (
+                      <div
+                        key={school.id}
+                        onClick={() => {
+                          setSelectedSchoolId(school.id);
+                          setSchoolDetailTab('rooms');
+                        }}
+                        className="flex cursor-pointer items-center justify-between gap-3 rounded-3xl border border-gemini-border bg-gemini-surfaceAlt p-5 transition hover:border-gemini-primary"
+                      >
+                        <div className="flex items-center gap-3">
+                          <div className="flex h-11 w-11 shrink-0 items-center justify-center overflow-hidden rounded-full border border-gemini-border bg-gemini-surface">
+                            {school.logo_url && !brokenLogos[school.id] ? (
+                              <img
+                                src={school.logo_url}
+                                alt={school.name}
+                                onError={() =>
+                                  setBrokenLogos((prev) => ({ ...prev, [school.id]: true }))
+                                }
+                                className="h-full w-full object-cover"
+                              />
+                            ) : (
+                              <Icon name="apartment" size={20} className="text-gemini-primary" />
+                            )}
+                          </div>
+                          <div>
+                            <div className="text-lg font-medium">{school.name}</div>
+                            <div className="mt-0.5 text-xs text-gemini-muted">
+                              {roomCount} classes · {studentCount} students · {memberCount} members
+                            </div>
+                          </div>
+                        </div>
+                        <Icon name="chevron_right" size={20} className="shrink-0 text-gemini-muted" />
+                      </div>
+                    );
+                  })}
           </div>
         </div>
         );
       })()}
+
+      {tab === 'messages' && (
+        <div className="flex min-h-0 flex-1 flex-col">
+          <div className="flex flex-wrap items-center justify-between gap-3 px-4 py-4 sm:px-6">
+            <div>
+              <h1 className="google-sans-flex text-2xl font-normal">Messaging</h1>
+              <p className="text-xs text-gemini-muted">
+                Chat directly with Parents or Teachers.
+              </p>
+            </div>
+            <div className="flex gap-1.5 rounded-full bg-gemini-surface p-1">
+              <button
+                type="button"
+                onClick={() => setMsgChannel('parent')}
+                className={`rounded-full px-4 py-1.5 text-xs font-semibold transition ${
+                  msgChannel === 'parent'
+                    ? 'bg-gemini-pill text-gemini-pillText shadow-sm'
+                    : 'text-gemini-muted hover:text-gemini-text'
+                }`}
+              >
+                Parent
+              </button>
+              <button
+                type="button"
+                onClick={() => setMsgChannel('staff')}
+                className={`rounded-full px-4 py-1.5 text-xs font-semibold transition ${
+                  msgChannel === 'staff'
+                    ? 'bg-gemini-pill text-gemini-pillText shadow-sm'
+                    : 'text-gemini-muted hover:text-gemini-text'
+                }`}
+              >
+                Teacher
+              </button>
+            </div>
+          </div>
+
+          <div className="flex min-h-0 flex-1 overflow-hidden border-t border-gemini-border">
+            <StaffChatInbox
+              mode="ADMIN"
+              channel={msgChannel === 'parent' ? 'PARENT' : 'STAFF'}
+              searchQuery={search}
+            />
+          </div>
+        </div>
+      )}
 
       {tab === 'broadcast' && (
         <BroadcastComposer roleScope="SUPER_ADMIN" onSent={(msg) => notify('ok', msg)} />
@@ -953,20 +1154,30 @@ export default function SuperAdminPage() {
         <div className="space-y-4">
           <h1 className="google-sans-flex text-2xl font-normal">Platform Activity Log</h1>
           <div className="space-y-2">
-            {logs.map((log) => (
-              <div
-                key={log.id}
-                className="flex flex-wrap items-center justify-between gap-2 rounded-2xl border border-gemini-border bg-gemini-surfaceAlt px-4 py-3 text-sm"
-              >
-                <div>
-                  <span className="font-medium">{log.action.replace(/_/g, ' ')}</span>
-                  <span className="ml-2 text-xs text-gemini-muted">({log.entityType})</span>
-                </div>
-                <span className="font-mono text-xs text-gemini-muted">
-                  {new Date(log.createdAt).toLocaleString()}
-                </span>
-              </div>
-            ))}
+            {auditQuery.isLoading
+              ? [1, 2, 3, 4, 5, 6].map((i) => (
+                  <div
+                    key={i}
+                    className="flex animate-pulse items-center justify-between gap-2 rounded-2xl border border-gemini-border bg-gemini-surfaceAlt px-4 py-3.5"
+                  >
+                    <div className="h-4 w-56 rounded-full bg-gemini-surface" />
+                    <div className="h-3 w-32 rounded-full bg-gemini-surface" />
+                  </div>
+                ))
+              : logs.map((log) => (
+                  <div
+                    key={log.id}
+                    className="flex flex-wrap items-center justify-between gap-2 rounded-2xl border border-gemini-border bg-gemini-surfaceAlt px-4 py-3 text-sm"
+                  >
+                    <div>
+                      <span className="font-medium">{log.action.replace(/_/g, ' ')}</span>
+                      <span className="ml-2 text-xs text-gemini-muted">({log.entityType})</span>
+                    </div>
+                    <span className="font-mono text-xs text-gemini-muted">
+                      {new Date(log.createdAt).toLocaleString()}
+                    </span>
+                  </div>
+                ))}
           </div>
         </div>
       )}
@@ -1013,6 +1224,102 @@ export default function SuperAdminPage() {
       })()}
 
       {/* Dynamic 4-Step Play School Onboarding Wizard */}
+      {regenModalSchool && (
+        <div
+          className="fixed inset-0 z-50 flex items-center justify-center bg-black/40 p-4"
+          onClick={() => !regenBusy && setRegenModalSchool(null)}
+        >
+          <form
+            onSubmit={async (e) => {
+              e.preventDefault();
+              if (regenConfirmText.trim().toUpperCase() !== 'CONFIRM' || regenBusy) return;
+              setRegenBusy(true);
+              try {
+                const res = await apiFetch<{
+                  school_name: string;
+                  full_name: string;
+                  email: string;
+                  temporary_password: string;
+                }>(`/super-admin/schools/${regenModalSchool.id}/regenerate-admin-password`, {
+                  method: 'POST',
+                  roleOverride: 'HQ_SUPER_ADMIN',
+                });
+                setRegenModalSchool(null);
+                setRegenConfirmText('');
+                setIssuedCredentials({
+                  schoolName: res.school_name,
+                  roleTitle: 'Admin',
+                  fullName: res.full_name,
+                  email: res.email,
+                  password: res.temporary_password,
+                });
+                refreshAll();
+                notify('ok', `Admin password regenerated for ${res.school_name}.`);
+              } catch (err) {
+                notify(
+                  'err',
+                  err instanceof Error ? err.message : 'Could not regenerate admin password.',
+                );
+              } finally {
+                setRegenBusy(false);
+              }
+            }}
+            onClick={(e) => e.stopPropagation()}
+            className="w-full max-w-md rounded-3xl border border-gemini-border bg-gemini-elevated p-6 shadow-xl"
+          >
+            <div className="flex items-start justify-between gap-3">
+              <div>
+                <h3 className="text-base font-semibold text-gemini-text">
+                  Regenerate Admin Password
+                </h3>
+                <p className="mt-1 text-xs leading-relaxed text-gemini-muted">
+                  This will replace the current Admin login password for{' '}
+                  <span className="font-semibold text-gemini-text">{regenModalSchool.name}</span>.
+                  Type <span className="font-mono font-bold text-gemini-text">CONFIRM</span> below
+                  to proceed.
+                </p>
+              </div>
+              <button
+                type="button"
+                disabled={regenBusy}
+                onClick={() => setRegenModalSchool(null)}
+                aria-label="Close"
+                className="flex h-8 w-8 items-center justify-center rounded-full text-gemini-muted hover:bg-gemini-hover"
+              >
+                <Icon name="close" size={18} />
+              </button>
+            </div>
+
+            <input
+              type="text"
+              autoFocus
+              placeholder="Type CONFIRM"
+              value={regenConfirmText}
+              onChange={(e) => setRegenConfirmText(e.target.value)}
+              className="mt-4 w-full rounded-2xl border border-gemini-border bg-gemini-surfaceAlt px-4 py-2.5 font-mono text-sm focus:border-gemini-primary focus:outline-none"
+            />
+
+            <div className="mt-5 flex justify-end gap-2">
+              <button
+                type="button"
+                disabled={regenBusy}
+                onClick={() => setRegenModalSchool(null)}
+                className="rounded-full border border-gemini-border bg-gemini-surface px-4 py-2 text-xs font-medium text-gemini-text hover:bg-gemini-hover"
+              >
+                Cancel
+              </button>
+              <button
+                type="submit"
+                disabled={regenConfirmText.trim().toUpperCase() !== 'CONFIRM' || regenBusy}
+                className="rounded-full bg-gemini-pill px-4 py-2 text-xs font-semibold text-gemini-pillText transition hover:opacity-90 disabled:opacity-50"
+              >
+                {regenBusy ? 'Regenerating...' : 'Regenerate Password'}
+              </button>
+            </div>
+          </form>
+        </div>
+      )}
+
       {modal === 'onboard' && (
         <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/40 p-4">
           <form
@@ -1055,6 +1362,64 @@ export default function SuperAdminPage() {
                   onChange={(e) => setOnboardForm({ ...onboardForm, school_name: e.target.value })}
                   className="w-full rounded-2xl border border-gemini-border bg-gemini-surfaceAlt px-4 py-2.5 text-sm focus:outline-none"
                 />
+                <div className="flex items-center gap-3 rounded-2xl border border-gemini-border bg-gemini-surfaceAlt p-3">
+                  <div className="flex h-12 w-12 shrink-0 items-center justify-center overflow-hidden rounded-full border border-gemini-border bg-gemini-surface">
+                    {onboardForm.logo_url ? (
+                      <img
+                        src={onboardForm.logo_url}
+                        alt="School logo preview"
+                        className="h-full w-full object-cover"
+                      />
+                    ) : (
+                      <Icon name="school" size={22} className="text-gemini-primary" />
+                    )}
+                  </div>
+                  <div className="flex flex-1 flex-wrap items-center justify-between gap-2">
+                    <div>
+                      <div className="text-xs font-medium text-gemini-text">
+                        School / Academy Logo (optional)
+                      </div>
+                      <div className="text-[11px] text-gemini-muted">
+                        Can also be changed later in Academy Settings
+                      </div>
+                    </div>
+                    <div className="flex items-center gap-2">
+                      <label className="inline-flex cursor-pointer items-center gap-1 rounded-full bg-gemini-surface px-3 py-1.5 text-xs font-medium text-gemini-text hover:bg-gemini-hover">
+                        <Icon name="upload" size={14} />
+                        <span>{onboardForm.logo_url ? 'Change' : 'Upload'}</span>
+                        <input
+                          type="file"
+                          accept="image/*"
+                          className="hidden"
+                          onChange={(e) => {
+                            const file = e.target.files?.[0];
+                            if (!file) return;
+                            e.target.value = '';
+                            const reader = new FileReader();
+                            reader.onload = () => {
+                              if (typeof reader.result === 'string') {
+                                setOnboardForm((prev) => ({
+                                  ...prev,
+                                  logo_url: reader.result as string,
+                                }));
+                              }
+                            };
+                            reader.readAsDataURL(file);
+                          }}
+                        />
+                      </label>
+                      {onboardForm.logo_url && (
+                        <button
+                          type="button"
+                          onClick={() => setOnboardForm((prev) => ({ ...prev, logo_url: '' }))}
+                          className="text-xs font-medium text-allergy hover:underline"
+                        >
+                          Remove
+                        </button>
+                      )}
+                    </div>
+                  </div>
+                </div>
               </div>
             )}
 

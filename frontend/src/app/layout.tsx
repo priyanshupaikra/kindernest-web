@@ -3,13 +3,13 @@ import { Providers } from '../components/Providers';
 import './globals.css';
 
 export const metadata: Metadata = {
-  title: 'Xorbay Play',
-  description: 'Xorbay Play School Management & Family Engagement Platform',
+  title: 'Kindernest',
+  description: 'Kindernest School Management & Family Engagement Platform',
   manifest: '/manifest.webmanifest',
   appleWebApp: {
     capable: true,
     statusBarStyle: 'default',
-    title: 'Xorbay Play',
+    title: 'Kindernest',
   },
   icons: {
     icon: [

@@ -2,7 +2,7 @@
 
 import { useQuery } from '@tanstack/react-query';
 import React, { useEffect, useRef, useState } from 'react';
-import { apiFetch, PortalRole, uploadMediaFile } from '../lib/api';
+import { apiFetch, PortalRole } from '../lib/api';
 import { Icon } from './Icon';
 
 interface StaffChatInboxProps {
@@ -28,10 +28,8 @@ export function StaffChatInbox({ mode, channel = 'ALL', searchQuery = '' }: Staf
   const roleOverride: PortalRole = mode === 'ADMIN' ? 'BRANCH_ADMIN' : 'TEACHER';
   const [selectedThreadId, setSelectedThreadId] = useState<string | null>(null);
   const [draft, setDraft] = useState('');
-  const [photoDraft, setPhotoDraft] = useState<string | null>(null);
   const [sending, setSending] = useState(false);
   const sendingRef = useRef(false);
-  const fileInputRef = useRef<HTMLInputElement>(null);
   const messagesEndRef = useRef<HTMLDivElement>(null);
 
   const threadsQuery = useQuery({
@@ -50,7 +48,7 @@ export function StaffChatInbox({ mode, channel = 'ALL', searchQuery = '' }: Staf
           messages?: Array<{ body: string; createdAt: string }>;
         }>;
       }>('/messages/threads', { roleOverride }),
-    refetchInterval: 8000,
+    refetchInterval: 3000,
     retry: false,
   });
 
@@ -101,11 +99,17 @@ export function StaffChatInbox({ mode, channel = 'ALL', searchQuery = '' }: Staf
           sender_role: string;
           body: string;
           is_mine: boolean;
+          reactions?: Array<{
+            emoji: string;
+            parent_name: string;
+            relation: string | null;
+            user_id: string;
+          }>;
           createdAt: string;
         }>;
       }>(`/messages/threads/${activeThread!.id}/messages`, { roleOverride }),
     enabled: Boolean(activeThread?.id),
-    refetchInterval: 5000,
+    refetchInterval: 2000,
     retry: false,
   });
 
@@ -120,8 +124,8 @@ export function StaffChatInbox({ mode, channel = 'ALL', searchQuery = '' }: Staf
     e.preventDefault();
     if (sendingRef.current || sending) return;
     const text = draft.trim();
-    if ((!text && !photoDraft) || !activeThread?.id) return;
-    const body = photoDraft ? `[PHOTO:${photoDraft}]${text ? `\n${text}` : ''}` : text;
+    if (!text || !activeThread?.id) return;
+    const body = text;
     sendingRef.current = true;
     setSending(true);
     try {
@@ -129,12 +133,11 @@ export function StaffChatInbox({ mode, channel = 'ALL', searchQuery = '' }: Staf
         method: 'POST',
         roleOverride,
         body: JSON.stringify({
-          topic: mode === 'ADMIN' ? 'Admin' : 'Teacher / Staff',
+          topic: mode === 'ADMIN' ? 'Admin' : 'Teacher',
           body,
         }),
       });
       setDraft('');
-      setPhotoDraft(null);
       await Promise.all([messagesQuery.refetch(), threadsQuery.refetch()]);
     } finally {
       sendingRef.current = false;
@@ -151,35 +154,19 @@ export function StaffChatInbox({ mode, channel = 'ALL', searchQuery = '' }: Staf
   };
 
   return (
-    <div className="flex h-full min-h-[500px] flex-1 flex-col overflow-hidden bg-gemini-elevated sm:flex-row">
+    <div className="flex h-full min-h-0 flex-1 flex-col overflow-hidden bg-transparent sm:flex-row">
       {/* Left Family Thread List */}
-      <div className="flex w-full shrink-0 flex-col border-b border-gemini-border bg-gemini-surfaceAlt sm:w-72 sm:border-b-0 sm:border-r">
+      <div className="flex w-full shrink-0 flex-col border-b border-gemini-border bg-transparent sm:w-72 sm:border-b-0 sm:border-r">
         <div className="flex h-16 shrink-0 items-center border-b border-gemini-border px-4">
           <h2 className="google-sans-flex text-lg font-bold text-gemini-text">
             {mode === 'ADMIN'
               ? channel === 'STAFF'
-                ? 'Teacher & Staff'
+                ? 'Teacher'
                 : channel === 'PARENT'
                   ? 'Parent Chats'
                   : 'Admin Chats'
               : 'Chats'}
           </h2>
-          <button
-            type="button"
-            onClick={() => {
-              void threadsQuery.refetch();
-              if (activeThread?.id) void messagesQuery.refetch();
-            }}
-            title="Refresh chats"
-            aria-label="Refresh chats"
-            className="flex h-8 w-8 items-center justify-center rounded-full bg-gemini-surface text-gemini-muted transition hover:bg-gemini-hover hover:text-gemini-text"
-          >
-            <Icon
-              name="refresh"
-              size={18}
-              className={threadsQuery.isFetching || messagesQuery.isFetching ? 'animate-spin' : ''}
-            />
-          </button>
         </div>
 
         <div className="flex-1 space-y-1 overflow-y-auto p-2">
@@ -189,9 +176,9 @@ export function StaffChatInbox({ mode, channel = 'ALL', searchQuery = '' }: Staf
                 ? `No chats matching "${searchQuery}".`
                 : mode === 'ADMIN'
                   ? channel === 'STAFF'
-                    ? 'No teachers or staff found.'
+                    ? 'No teachers found.'
                     : 'No parent chats yet.'
-                  : 'No Teacher / Staff chats yet.'}
+                  : 'No Teacher chats yet.'}
             </div>
           ) : (
             threads.map((t) => {
@@ -289,32 +276,15 @@ export function StaffChatInbox({ mode, channel = 'ALL', searchQuery = '' }: Staf
                   </div>
                   <div className="text-[11px] text-emerald-600 dark:text-emerald-400">
                     {activeThread.recipient_type === 'STAFF'
-                      ? 'Admin ↔ Teacher / Staff'
+                      ? 'Admin ↔ Teacher'
                       : activeThread.recipient_type === 'ADMIN'
-                        ? 'School Admin ↔ Teacher / Staff'
+                        ? 'School Admin ↔ Teacher'
                         : mode === 'ADMIN'
                           ? 'Admin ↔ Both Parents'
-                          : 'Teacher / Staff ↔ Both Parents'}
+                          : 'Teacher ↔ Both Parents'}
                   </div>
                 </div>
               </div>
-              <button
-                type="button"
-                onClick={() => {
-                  void threadsQuery.refetch();
-                  void messagesQuery.refetch();
-                }}
-                title="Refresh messages"
-                aria-label="Refresh messages"
-                className="inline-flex items-center gap-1.5 rounded-full border border-gemini-border bg-gemini-surface px-3 py-1.5 text-xs font-medium text-gemini-text transition hover:bg-gemini-hover"
-              >
-                <Icon
-                  name="refresh"
-                  size={15}
-                  className={messagesQuery.isFetching ? 'animate-spin' : ''}
-                />
-                <span>Refresh</span>
-              </button>
             </div>
 
             <div className="flex-1 space-y-2.5 overflow-y-auto bg-gemini-surface/40 p-4">
@@ -362,83 +332,61 @@ export function StaffChatInbox({ mode, channel = 'ALL', searchQuery = '' }: Staf
                                 className="mb-1.5 max-h-56 w-full rounded-xl object-cover"
                               />
                             )}
-                            {parsed.text && <div className="leading-snug">{parsed.text}</div>}
+                            <div className="flex flex-wrap items-end gap-x-2.5 gap-y-0.5">
+                              {parsed.text && <span className="leading-snug">{parsed.text}</span>}
+                              <span
+                                className={`ml-auto flex shrink-0 items-center gap-1 self-end pb-[1px] text-[10px] leading-none ${
+                                  m.is_mine ? 'text-white/75' : 'text-gemini-muted'
+                                }`}
+                              >
+                                <span>{formatTime(m.createdAt)}</span>
+                                {m.is_mine && <Icon name="done_all" size={13} />}
+                              </span>
+                            </div>
                           </>
                         );
                       })()}
+                    </div>
+                    {m.reactions && m.reactions.length > 0 && (
                       <div
-                        className={`mt-1 flex items-center justify-end gap-1 text-[10px] ${
-                          m.is_mine ? 'text-white/75' : 'text-gemini-muted'
+                        className={`mt-1 flex flex-wrap gap-1 ${
+                          m.is_mine ? 'justify-end' : 'justify-start'
                         }`}
                       >
-                        <span>{formatTime(m.createdAt)}</span>
-                        {m.is_mine && <Icon name="done_all" size={13} />}
+                        {m.reactions.map((r) => (
+                          <span
+                            key={`${m.id}-${r.user_id}`}
+                            className="inline-flex items-center gap-1 rounded-full border border-gemini-border bg-gemini-surface px-2 py-0.5 text-[11px] text-gemini-text"
+                          >
+                            <span>{r.emoji}</span>
+                            <span className="font-medium">
+                              {r.parent_name}
+                              {r.relation ? ` (${r.relation})` : ''}
+                            </span>
+                          </span>
+                        ))}
                       </div>
-                    </div>
+                    )}
                   </div>
                 ))
               )}
               <div ref={messagesEndRef} />
             </div>
 
-            {photoDraft && (
-              <div className="flex items-center gap-3 border-t border-gemini-border bg-gemini-surfaceAlt px-4 py-2">
-                <img src={photoDraft} alt="Preview" className="h-12 w-12 rounded-xl object-cover" />
-                <span className="flex-1 text-xs text-gemini-muted">Photo ready to send</span>
-                <button
-                  type="button"
-                  onClick={() => setPhotoDraft(null)}
-                  className="text-gemini-muted hover:text-allergy"
-                  aria-label="Remove photo"
-                >
-                  <Icon name="close" size={16} />
-                </button>
-              </div>
-            )}
-
             <form
               onSubmit={handleSend}
               className="flex items-center gap-2 border-t border-gemini-border bg-gemini-elevated px-4 py-3"
             >
               <input
-                ref={fileInputRef}
-                type="file"
-                accept="image/*"
-                className="hidden"
-                onChange={async (e) => {
-                  const file = e.target.files?.[0];
-                  if (!file) return;
-                  e.target.value = '';
-                  try {
-                    const uploaded = await uploadMediaFile(
-                      file,
-                      'PHOTO',
-                      mode === 'ADMIN' ? 'BRANCH_ADMIN' : 'TEACHER',
-                    );
-                    setPhotoDraft(uploaded.signed_url);
-                  } catch {
-                    // Ignore if upload fails in offline demo
-                  }
-                }}
-              />
-              <button
-                type="button"
-                onClick={() => fileInputRef.current?.click()}
-                aria-label="Attach photo"
-                className="flex h-10 w-10 shrink-0 items-center justify-center rounded-full bg-gemini-surface text-gemini-primary transition hover:bg-gemini-hover"
-              >
-                <Icon name="photo_camera" size={19} />
-              </button>
-              <input
                 type="text"
                 value={draft}
                 onChange={(e) => setDraft(e.target.value)}
-                placeholder={`Reply as ${mode === 'ADMIN' ? 'Admin' : 'Teacher / Staff'}...`}
+                placeholder={`Reply as ${mode === 'ADMIN' ? 'Admin' : 'Teacher'}...`}
                 className="min-w-0 flex-1 rounded-full border border-gemini-border bg-gemini-surfaceAlt px-4 py-2.5 text-sm text-gemini-text placeholder:text-gemini-muted focus:border-gemini-primary focus:outline-none"
               />
               <button
                 type="submit"
-                disabled={sending || (!draft.trim() && !photoDraft)}
+                disabled={sending || !draft.trim()}
                 aria-label="Send reply"
                 className="flex h-10 w-10 shrink-0 items-center justify-center rounded-full bg-gemini-pill text-white transition hover:opacity-90 disabled:opacity-50"
               >

@@ -44,7 +44,7 @@ export function RoleLoginCard({
     setError(null);
     setLoading(true);
     try {
-      const res = await apiFetch<{ access_token: string }>('/auth/login', {
+      const res = await apiFetch<{ access_token: string; refresh_token?: string }>('/auth/login', {
         method: 'POST',
         body: JSON.stringify({ email: email.trim(), password }),
       });
@@ -59,6 +59,7 @@ export function RoleLoginCard({
 
       setSession({
         token: res.access_token,
+        ...(res.refresh_token ? { refreshToken: res.refresh_token } : {}),
         userId: claims.sub,
         orgId: claims.org_id,
         branchId: claims.branch_id,
@@ -96,11 +97,13 @@ export function RoleLoginCard({
       <div className="w-full max-w-md rounded-4xl border border-gemini-border bg-gemini-surfaceAlt p-6 sm:p-8">
         <div className="flex items-center justify-between gap-3">
           <div className="flex items-center gap-3">
-            <span className="flex h-10 w-10 items-center justify-center rounded-full bg-gemini-surface">
-              <Icon name="graphic_eq" className="text-gemini-primary" size={22} />
-            </span>
+            <img
+              src="/icons/app_icon.png"
+              alt="Kindernest"
+              className="h-10 w-10 rounded-xl object-contain"
+            />
             <div>
-              <h1 className="google-sans-flex text-xl font-medium">Xorbay Play</h1>
+              <h1 className="google-sans-flex text-xl font-medium">Kindernest</h1>
               <p className="text-xs text-gemini-muted">Sign in to continue</p>
             </div>
           </div>
