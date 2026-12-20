@@ -1440,7 +1440,7 @@ export default function FamilyPortalPage() {
                 </div>
                 <div className="min-w-0 flex-1">
                   <div className="flex items-center justify-between">
-                    <span className="truncate text-sm font-semibold">Teacher</span>
+                    <span className="truncate text-sm font-semibold">Admin &amp; Teacher</span>
                   </div>
                   <p
                     className={`truncate text-xs ${
@@ -1471,12 +1471,16 @@ export default function FamilyPortalPage() {
                 </div>
                 <div>
                   <div className="text-sm font-bold text-gemini-text">
-                    {activeChannel === 'ADMIN' ? 'School Admin' : 'Teacher'}
+                    {activeChannel === 'ADMIN' ? 'School Admin' : 'Admin & Teacher'}
                     {activeThread?.student_name ? ` · ${activeThread.student_name}` : ''}
                   </div>
                   <div className="flex items-center gap-1.5 text-[11px] text-emerald-600 dark:text-emerald-400">
                     <span className="h-2 w-2 rounded-full bg-emerald-500" />
-                    <span>Both parents &amp; {activeChannel === 'ADMIN' ? 'Admin' : 'Teacher'}</span>
+                    <span>
+                      {activeChannel === 'ADMIN'
+                        ? 'Both parents & Admin'
+                        : 'Both parents, Admin & Teacher'}
+                    </span>
                   </div>
                 </div>
               </div>
@@ -1668,7 +1672,7 @@ export default function FamilyPortalPage() {
                 placeholder={
                   activeChannel === 'ADMIN'
                     ? 'Type a message to School Admin...'
-                    : 'Type a message to Teacher...'
+                    : 'Type a message to Admin & Teacher...'
                 }
                 className="min-w-0 flex-1 rounded-full border border-gemini-border bg-gemini-surfaceAlt px-4 py-2.5 text-sm text-gemini-text placeholder:text-gemini-muted focus:border-gemini-primary focus:outline-none"
               />

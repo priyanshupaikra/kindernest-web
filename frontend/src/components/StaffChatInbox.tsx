@@ -217,11 +217,26 @@ export function StaffChatInbox({ mode, channel = 'ALL', searchQuery = '' }: Staf
                       <span className="truncate text-sm font-semibold">
                         {t.student_name || 'Family Chat'}
                       </span>
-                      {t.room_name && (
-                        <span className={`shrink-0 text-[10px] ${isSelected ? 'text-white/80' : 'text-gemini-muted'}`}>
-                          {t.room_name}
-                        </span>
-                      )}
+                      <div className="flex shrink-0 items-center gap-1">
+                        {mode === 'ADMIN' && t.recipient_type !== 'STAFF' && (
+                          <span
+                            className={`rounded-full px-1.5 py-0.5 text-[10px] font-medium ${
+                              isSelected
+                                ? 'bg-white/20 text-white'
+                                : t.kind === 'ADMIN'
+                                  ? 'bg-purple-500/15 text-purple-700 dark:text-purple-300'
+                                  : 'bg-blue-500/15 text-blue-700 dark:text-blue-300'
+                            }`}
+                          >
+                            {t.kind === 'ADMIN' ? 'Admin' : 'Teacher'}
+                          </span>
+                        )}
+                        {t.room_name && (
+                          <span className={`text-[10px] ${isSelected ? 'text-white/80' : 'text-gemini-muted'}`}>
+                            {t.room_name}
+                          </span>
+                        )}
+                      </div>
                     </div>
                     <div className="flex items-center justify-between gap-1">
                       <p className={`truncate text-xs ${isSelected ? 'text-white/80' : 'text-gemini-muted'}`}>

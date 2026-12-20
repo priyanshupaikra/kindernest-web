@@ -6,7 +6,7 @@ import { AllergyBadge } from '../../components/AllergyBadge';
 import { Icon } from '../../components/Icon';
 import { MediaGalleryItem, MediaMasonryGallery } from '../../components/MediaMasonryGallery';
 import { NotebookShell, StudioAction } from '../../components/NotebookShell';
-import { apiFetch, uploadMediaFile } from '../../lib/api';
+import { apiFetch, uploadMediaFile, validateMediaFile } from '../../lib/api';
 
 const StaffChatInbox = dynamic(
   () => import('../../components/StaffChatInbox').then((m) => m.StaffChatInbox),
@@ -1572,10 +1572,11 @@ export default function TeacherPortalPage() {
             onChange={async (e) => {
               const file = e.target.files?.[0];
               if (!file) return;
-              const isVideo = file.type.startsWith('video/');
               e.target.value = '';
               try {
-                const uploaded = await uploadMediaFile(file, isVideo ? 'VIDEO' : 'PHOTO', 'TEACHER');
+                const { kind } = validateMediaFile(file);
+                const isVideo = kind === 'VIDEO';
+                const uploaded = await uploadMediaFile(file, kind, 'TEACHER');
                 setQuickPostMediaId(uploaded.media_id);
                 setQuickPostPhoto(isVideo ? '' : uploaded.signed_url);
                 setQuickPostVideo(isVideo ? uploaded.signed_url : '');
@@ -1880,7 +1881,7 @@ export default function TeacherPortalPage() {
               {/* File Picker + Preview */}
               <div className="space-y-2 rounded-2xl border border-gemini-border bg-gemini-surfaceAlt p-3">
                 <label className="block text-xs font-medium text-gemini-muted">
-                  Choose Photo or Video
+                  Choose Photo or Video (images &amp; videos only, max 50 MB)
                 </label>
                 <input
                   type="file"
@@ -1888,9 +1889,17 @@ export default function TeacherPortalPage() {
                   onChange={(e) => {
                     const file = e.target.files?.[0];
                     if (!file) return;
-                    setMediaFile(file);
-                    setMediaIsVideo(file.type.startsWith('video/'));
-                    setMediaPreviewUrl(URL.createObjectURL(file));
+                    try {
+                      const { kind } = validateMediaFile(file);
+                      setMediaFile(file);
+                      setMediaIsVideo(kind === 'VIDEO');
+                      setMediaPreviewUrl(URL.createObjectURL(file));
+                    } catch (err) {
+                      e.target.value = '';
+                      setMediaFile(null);
+                      setMediaPreviewUrl('');
+                      showBanner('error', err instanceof Error ? err.message : 'Unsupported file.');
+                    }
                   }}
                   className="w-full text-xs text-gemini-muted"
                 />

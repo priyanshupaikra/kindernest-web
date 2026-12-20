@@ -8,6 +8,7 @@ import { Icon } from '../../components/Icon';
 import { NotebookShell, StudioAction } from '../../components/NotebookShell';
 import { apiFetch, getSession, setSession, uploadMediaFile, type PortalRole } from '../../lib/api';
 import { openCashfreeCheckout } from '../../lib/cashfree';
+import { downloadTablePdf } from '../../lib/pdfExport';
 import { openRazorpayCheckout } from '../../lib/razorpay';
 
 const StaffChatInbox = dynamic(
@@ -36,11 +37,9 @@ type AdminTab =
   | 'workforce'
   | 'learning'
   | 'paperwork'
-  | 'enrollment'
-  | 'crm'
   | 'admissions'
-  | 'reports'
-  | 'custom-reports'
+  | 'export'
+  | 'subscription'
   | 'incidents';
 type AdminModal = null | 'inquiry' | 'charge' | 'announcement' | 'staff' | 'room' | 'room-fees' | 'student' | 'link-parent';
 
@@ -98,7 +97,9 @@ interface AdminRoomRow {
 interface InquiryItem {
   id: string;
   parentName: string;
+  parentPhone?: string | null;
   studentName: string;
+  description?: string | null;
   stage: string;
   siblingEnrolled: boolean;
 }
@@ -145,12 +146,51 @@ export default function AdminPortalPage() {
   }, [router]);
   const [search, setSearch] = useState('');
   const [mySchoolOpen, setMySchoolOpen] = useState(true);
-  const [reportingOpen, setReportingOpen] = useState(false);
+  const [learningRoomFilter, setLearningRoomFilter] = useState<string>('ALL');
+  const [learningTeacherFilter, setLearningTeacherFilter] = useState<string>('ALL');
+  const [exportPreview, setExportPreview] = useState<'students' | 'parents' | 'teachers'>('students');
+  const [subCycle, setSubCycle] = useState<'MONTHLY' | 'SIX_MONTH' | 'YEARLY'>('MONTHLY');
+  const [subCouponCode, setSubCouponCode] = useState('');
+  const [appliedSubCoupon, setAppliedSubCoupon] = useState<{
+    coupon_code: string;
+    discount_type: 'PERCENT' | 'FLAT_INR';
+    discount_value: number;
+  } | null>(null);
+  const [payingPlanId, setPayingPlanId] = useState<string | null>(null);
   const [scheduleDay, setScheduleDay] = useState<'Mon' | 'Tue' | 'Wed' | 'Thu' | 'Fri'>('Mon');
-  const [feeSection, setFeeSection] = useState<'pending' | 'history'>('pending');
+  const [feeSection, setFeeSection] = useState<'pending' | 'history' | 'generate'>('pending');
   const [feeHistoryDate, setFeeHistoryDate] = useState('');
   const [collectedInvoiceIds, setCollectedInvoiceIds] = useState<string[]>([]);
-  const [customCols, setCustomCols] = useState<string[]>(['Student Name', 'Room', 'Parents', 'Status']);
+  const [editInvoiceModal, setEditInvoiceModal] = useState<{
+    id: string;
+    studentLabel: string;
+    currentTotalInr: number;
+    paidInr: number;
+    newAmountInr: string;
+    discountReason: string;
+  } | null>(null);
+  const [savingInvoiceEdit, setSavingInvoiceEdit] = useState(false);
+  const [collectModal, setCollectModal] = useState<{
+    id: string;
+    studentLabel: string;
+    dueInr: number;
+    amountInr: string;
+    method: 'CASH' | 'UPI' | 'BANK_TRANSFER' | 'CARD';
+  } | null>(null);
+  const [genFeeForm, setGenFeeForm] = useState(() => {
+    const d = new Date();
+    const ym = `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}`;
+    return {
+      month: ym,
+      due_date: `${ym}-10`,
+      scope: 'ALL' as 'ALL' | 'ROOM' | 'STUDENT',
+      room_id: '',
+      student_id: '',
+      custom_amount_inr: '',
+      description: '',
+    };
+  });
+  const [generatingInvoices, setGeneratingInvoices] = useState(false);
   const [newEventTitle, setNewEventTitle] = useState('');
   const [newEventDate, setNewEventDate] = useState(() => {
     const d = new Date();
@@ -225,7 +265,13 @@ export default function AdminPortalPage() {
   const [localInquiries, setLocalInquiries] = useState<InquiryItem[]>([]);
   const [localInvoices, setLocalInvoices] = useState<InvoiceItem[]>([]);
 
-  const [inqForm, setInqForm] = useState({ parent_name: '', parent_email: '', student_name: '', sibling_enrolled: false });
+  const [inqForm, setInqForm] = useState({
+    parent_name: '',
+    parent_phone: '',
+    student_name: '',
+    description: '',
+    sibling_enrolled: false,
+  });
   const [chargeForm, setChargeForm] = useState({ student_label: '', description: 'Monthly Tuition', amount_inr: '14500' });
   const [annForm, setAnnForm] = useState({ title: '', body: '', audience_scope: 'BRANCH' as 'BRANCH' | 'ROOM' });
   const [staffForm, setStaffForm] = useState({
@@ -269,24 +315,29 @@ export default function AdminPortalPage() {
   const [linkTargetStudent, setLinkTargetStudent] = useState<AdminStudentRow | null>(null);
   const [linkParentForm, setLinkParentForm] = useState({ email: '', phone: '', full_name: '', relation: 'FATHER' as 'FATHER' | 'MOTHER' | 'GUARDIAN' });
   const [selectedStudentId, setSelectedStudentId] = useState<string | null>(null);
-  const [studentSection, setStudentSection] = useState<'profile' | 'parents' | 'fees' | 'message'>('profile');
+  const [studentSection, setStudentSection] = useState<'profile' | 'parents' | 'fees'>('profile');
   const [panelInterests, setPanelInterests] = useState<string[]>([]);
   const [panelHobbies, setPanelHobbies] = useState<string[]>([]);
   const [newInterest, setNewInterest] = useState('');
   const [newHobby, setNewHobby] = useState('');
   const [panelNotes, setPanelNotes] = useState('');
   const [panelRoomId, setPanelRoomId] = useState('');
-  const [panelStatus, setPanelStatus] = useState<'ACTIVE' | 'WAITLISTED' | 'PROSPECT' | 'WITHDRAWN'>('ACTIVE');
+  const [panelStatus, setPanelStatus] = useState<'ACTIVE' | 'WAITLISTED' | 'PROSPECT' | 'SUSPENDED' | 'INACTIVE' | 'WITHDRAWN'>('ACTIVE');
   const [savingProfile, setSavingProfile] = useState(false);
-  const [dmTarget, setDmTarget] = useState<string>('ALL');
-  const [dmTitle, setDmTitle] = useState('');
-  const [dmBody, setDmBody] = useState('');
-  const [sendingDm, setSendingDm] = useState(false);
-  const [sentDirectMessages, setSentDirectMessages] = useState<Array<{ id: string; studentId: string; to: string; title: string; body: string; sentAt: string }>>([]);
   const [roomSection, setRoomSection] = useState<'students' | 'subjects' | 'message'>('students');
   const [roomStudentSearch, setRoomStudentSearch] = useState('');
   const [openRoomMenuId, setOpenRoomMenuId] = useState<string | null>(null);
   const [openParentMenuId, setOpenParentMenuId] = useState<string | null>(null);
+  const [openStudentMenuId, setOpenStudentMenuId] = useState<string | null>(null);
+  const [deleteStudentModal, setDeleteStudentModal] = useState<AdminStudentRow | null>(null);
+  const [deletingStudent, setDeletingStudent] = useState(false);
+  const [openStaffMenuId, setOpenStaffMenuId] = useState<string | null>(null);
+  const [deleteStaffModal, setDeleteStaffModal] = useState<{
+    id: string;
+    full_name: string;
+    email: string | null;
+  } | null>(null);
+  const [deletingStaff, setDeletingStaff] = useState(false);
   const [deleteParentModal, setDeleteParentModal] = useState<{
     studentId: string;
     studentName: string;
@@ -298,6 +349,18 @@ export default function AdminPortalPage() {
       phone?: string | null;
     }>;
   } | null>(null);
+  const [enterParentModal, setEnterParentModal] = useState<{
+    studentId: string;
+    studentName: string;
+    parents: Array<{
+      guardianship_id: string;
+      full_name: string;
+      relation: string;
+      email?: string | null;
+      phone?: string | null;
+    }>;
+  } | null>(null);
+  const [enteringParentId, setEnteringParentId] = useState<string | null>(null);
 
   useEffect(() => {
     if (!openParentMenuId) return;
@@ -317,6 +380,44 @@ export default function AdminPortalPage() {
       document.removeEventListener('keydown', handleKeyDown);
     };
   }, [openParentMenuId]);
+  useEffect(() => {
+    if (!openStudentMenuId) return;
+    const handlePointerDown = (e: MouseEvent) => {
+      const target = e.target as HTMLElement | null;
+      if (target && !target.closest('[data-student-menu]')) {
+        setOpenStudentMenuId(null);
+      }
+    };
+    const handleKeyDown = (e: KeyboardEvent) => {
+      if (e.key === 'Escape') setOpenStudentMenuId(null);
+    };
+    document.addEventListener('mousedown', handlePointerDown);
+    document.addEventListener('keydown', handleKeyDown);
+    return () => {
+      document.removeEventListener('mousedown', handlePointerDown);
+      document.removeEventListener('keydown', handleKeyDown);
+    };
+  }, [openStudentMenuId]);
+
+  useEffect(() => {
+    if (!openStaffMenuId) return;
+    const handlePointerDown = (e: MouseEvent) => {
+      const target = e.target as HTMLElement | null;
+      if (target && !target.closest('[data-staff-menu]')) {
+        setOpenStaffMenuId(null);
+      }
+    };
+    const handleKeyDown = (e: KeyboardEvent) => {
+      if (e.key === 'Escape') setOpenStaffMenuId(null);
+    };
+    document.addEventListener('mousedown', handlePointerDown);
+    document.addEventListener('keydown', handleKeyDown);
+    return () => {
+      document.removeEventListener('mousedown', handlePointerDown);
+      document.removeEventListener('keydown', handleKeyDown);
+    };
+  }, [openStaffMenuId]);
+
   const [editingParent, setEditingParent] = useState<{
     guardianship_id: string;
     full_name: string;
@@ -537,6 +638,7 @@ export default function AdminPortalPage() {
           email: string | null;
           phone: string | null;
           role: string;
+          status?: string;
           is_qualified: boolean;
           has_password: boolean;
           assigned_rooms: Array<{ id: string; name: string; classCode?: string | null }>;
@@ -546,6 +648,70 @@ export default function AdminPortalPage() {
     retry: false,
   });
   const staffList = staffQuery.data?.staff ?? [];
+
+  const subStatusQuery = useQuery({
+    queryKey: ['admin-subscription-status'],
+    queryFn: () =>
+      apiFetch<{
+        has_plan: boolean;
+        plan_active: boolean;
+        read_only: boolean;
+        status: string;
+        plan_id: string | null;
+        plan_name: string | null;
+        seat_limit: number;
+        seats_used: number;
+        students_count: number;
+        staff_count: number;
+        cycle: 'MONTHLY' | 'SIX_MONTH' | 'YEARLY';
+        expires_at: string | null;
+      }>('/subscription/status', { roleOverride: 'BRANCH_ADMIN' }),
+    enabled: authorized,
+    retry: false,
+  });
+
+  const subPlansQuery = useQuery({
+    queryKey: ['admin-subscription-plans'],
+    queryFn: () =>
+      apiFetch<{
+        plans: Array<{
+          id: string;
+          name: string;
+          seat_limit: number;
+          description: string;
+          badge: string | null;
+          features: string[];
+          monthly_price_inr: number;
+          six_month_price_inr: number;
+          yearly_price_inr: number;
+        }>;
+      }>('/subscription/plans', { roleOverride: 'BRANCH_ADMIN' }),
+    enabled: authorized,
+    retry: false,
+  });
+
+  const learningQuery = useQuery({
+    queryKey: ['admin-learning'],
+    queryFn: () =>
+      apiFetch<{
+        items: Array<{
+          id: string;
+          type: string;
+          data: Record<string, unknown>;
+          occurred_at: string;
+          student_id: string;
+          student_name: string;
+          student_code: string | null;
+          room_id: string;
+          room_name: string;
+          class_code: string | null;
+          teacher_id: string;
+          teacher_name: string;
+        }>;
+      }>('/admin/learning', { roleOverride: 'BRANCH_ADMIN' }),
+    enabled: authorized,
+    retry: false,
+  });
 
   const settingsQuery = useQuery({
     queryKey: ['admin-settings'],
@@ -861,8 +1027,15 @@ export default function AdminPortalPage() {
       await apiFetch('/admissions/inquiries', {
         method: 'POST',
         roleOverride: 'BRANCH_ADMIN',
-        body: JSON.stringify(inqForm),
+        body: JSON.stringify({
+          parent_name: inqForm.parent_name,
+          parent_phone: inqForm.parent_phone.trim() || undefined,
+          student_name: inqForm.student_name,
+          description: inqForm.description.trim() || undefined,
+          sibling_enrolled: inqForm.sibling_enrolled,
+        }),
       });
+      await admissionsQuery.refetch();
     } catch {
       // Demo fallback
     }
@@ -870,13 +1043,21 @@ export default function AdminPortalPage() {
       {
         id: `inq-${Date.now()}`,
         parentName: inqForm.parent_name,
+        parentPhone: inqForm.parent_phone.trim() || null,
         studentName: inqForm.student_name,
+        description: inqForm.description.trim() || null,
         stage: 'New Inquiry',
         siblingEnrolled: inqForm.sibling_enrolled,
       },
       ...prev,
     ]);
-    setInqForm({ parent_name: '', parent_email: '', student_name: '', sibling_enrolled: false });
+    setInqForm({
+      parent_name: '',
+      parent_phone: '',
+      student_name: '',
+      description: '',
+      sibling_enrolled: false,
+    });
     setModal(null);
     setTab('admissions');
     notify('Inquiry added.');
@@ -974,12 +1155,9 @@ export default function AdminPortalPage() {
     setPanelHobbies(student.hobbies ?? []);
     setPanelNotes(student.admin_notes ?? '');
     setPanelRoomId(student.room?.id ?? '');
-    setPanelStatus((student.status as 'ACTIVE' | 'WAITLISTED' | 'PROSPECT' | 'WITHDRAWN') || 'ACTIVE');
+    setPanelStatus((student.status as 'ACTIVE' | 'WAITLISTED' | 'PROSPECT' | 'SUSPENDED' | 'INACTIVE' | 'WITHDRAWN') || 'ACTIVE');
     setNewInterest('');
     setNewHobby('');
-    setDmTarget('ALL');
-    setDmTitle('');
-    setDmBody('');
   };
 
   const handleSaveStudentProfile = async () => {
@@ -1006,57 +1184,136 @@ export default function AdminPortalPage() {
     }
   };
 
-  const handleSendParentMessage = async (e: React.FormEvent) => {
-    e.preventDefault();
-    if (!selectedStudent || !dmTitle.trim() || !dmBody.trim()) return;
-    const targets =
-      dmTarget === 'ALL'
-        ? selectedStudent.parents.filter((p) => Boolean(p.email))
-        : selectedStudent.parents.filter((p) => p.email === dmTarget);
-
-    if (targets.length === 0) {
-      notify('No parent email found for this student. Connect a parent with an email first.');
-      return;
-    }
-
-    setSendingDm(true);
+  const handleStudentStatusChange = async (
+    student: AdminStudentRow,
+    nextStatus: 'ACTIVE' | 'WAITLISTED' | 'PROSPECT' | 'SUSPENDED' | 'INACTIVE' | 'WITHDRAWN',
+  ) => {
+    setOpenStudentMenuId(null);
     try {
-      for (const parent of targets) {
-        await apiFetch('/broadcasts', {
-          method: 'POST',
-          roleOverride: 'BRANCH_ADMIN',
-          body: JSON.stringify({
-            mode: 'DIRECT',
-            title: dmTitle.trim(),
-            body: dmBody.trim(),
-            audiences: [],
-            recipient_email: parent.email,
-            channels: ['IN_APP', 'WEB_PUSH'],
-          }),
-        });
+      await apiFetch(`/admin/students/${student.id}`, {
+        method: 'PATCH',
+        roleOverride: 'BRANCH_ADMIN',
+        body: JSON.stringify({ status: nextStatus }),
+      });
+      if (selectedStudentId === student.id) {
+        setPanelStatus(nextStatus);
       }
-      const recipientLabel =
-        dmTarget === 'ALL'
-          ? targets.map((p) => p.full_name).join(', ')
-          : targets[0].full_name;
-      setSentDirectMessages((prev) => [
-        {
-          id: `dm-${Date.now()}`,
-          studentId: selectedStudent.id,
-          to: recipientLabel,
-          title: dmTitle.trim(),
-          body: dmBody.trim(),
-          sentAt: new Date().toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' }),
-        },
-        ...prev,
-      ]);
-      setDmTitle('');
-      setDmBody('');
-      notify(`Personal message sent to ${recipientLabel}.`);
+      await studentsQuery.refetch();
+      const labelMap: Record<typeof nextStatus, string> = {
+        ACTIVE: 'Activated',
+        SUSPENDED: 'Suspended',
+        INACTIVE: 'Deactivated',
+        WITHDRAWN: 'Marked as withdrawn',
+        WAITLISTED: 'Moved to waitlist',
+        PROSPECT: 'Moved to prospect',
+      };
+      notify(`${labelMap[nextStatus]} ${student.first_name} ${student.last_name}.`);
     } catch (err) {
-      notify(err instanceof Error ? err.message : 'Could not send message.');
+      notify(err instanceof Error ? err.message : 'Could not update student status.');
+    }
+  };
+
+  const handleConfirmDeleteStudent = async () => {
+    if (!deleteStudentModal) return;
+    setDeletingStudent(true);
+    try {
+      await apiFetch(`/admin/students/${deleteStudentModal.id}`, {
+        method: 'DELETE',
+        roleOverride: 'BRANCH_ADMIN',
+      });
+      if (selectedStudentId === deleteStudentModal.id) {
+        setSelectedStudentId(null);
+      }
+      const deletedName = `${deleteStudentModal.first_name} ${deleteStudentModal.last_name}`;
+      setDeleteStudentModal(null);
+      await studentsQuery.refetch();
+      notify(`Deleted student ${deletedName}.`);
+    } catch (err) {
+      notify(err instanceof Error ? err.message : 'Could not delete student.');
     } finally {
-      setSendingDm(false);
+      setDeletingStudent(false);
+    }
+  };
+
+  const handleToggleStaffSuspend = async (staff: {
+    id: string;
+    full_name: string;
+    status?: string;
+  }) => {
+    const nextStatus = staff.status === 'SUSPENDED' ? 'ACTIVE' : 'SUSPENDED';
+    setOpenStaffMenuId(null);
+    try {
+      await apiFetch(`/staff/${staff.id}`, {
+        method: 'PATCH',
+        roleOverride: 'BRANCH_ADMIN',
+        body: JSON.stringify({ status: nextStatus }),
+      });
+      await staffQuery.refetch();
+      notify(
+        nextStatus === 'SUSPENDED'
+          ? `Suspended ${staff.full_name}.`
+          : `Activated ${staff.full_name}.`,
+      );
+    } catch (err) {
+      notify(err instanceof Error ? err.message : 'Could not update teacher status.');
+    }
+  };
+
+  const handleConfirmDeleteStaff = async () => {
+    if (!deleteStaffModal) return;
+    setDeletingStaff(true);
+    try {
+      await apiFetch(`/staff/${deleteStaffModal.id}`, {
+        method: 'DELETE',
+        roleOverride: 'BRANCH_ADMIN',
+      });
+      const deletedName = deleteStaffModal.full_name;
+      setDeleteStaffModal(null);
+      await staffQuery.refetch();
+      notify(`Deleted teacher ${deletedName}.`);
+    } catch (err) {
+      notify(err instanceof Error ? err.message : 'Could not delete teacher.');
+    } finally {
+      setDeletingStaff(false);
+    }
+  };
+
+  const handleEnterParentDashboard = async (studentId: string, guardianshipId: string) => {
+    setEnteringParentId(guardianshipId);
+    try {
+      const res = await apiFetch<{
+        access_token: string;
+        org_id: string;
+        branch_id: string;
+        user_id: string;
+        full_name: string;
+        relation: 'FATHER' | 'MOTHER' | 'GUARDIAN';
+        role: PortalRole;
+      }>(`/admin/students/${studentId}/guardians/${guardianshipId}/enter`, {
+        method: 'POST',
+        roleOverride: 'BRANCH_ADMIN',
+      });
+      const admin = getSession();
+      window.localStorage.setItem(
+        'xorbay_return_session',
+        JSON.stringify({ ...admin, returnTo: '/admin' }),
+      );
+      setSession({
+        token: res.access_token,
+        refreshToken: undefined,
+        orgId: res.org_id,
+        branchId: res.branch_id,
+        userId: res.user_id,
+        fullName: res.full_name,
+        parentRelation: res.relation,
+        role: res.role,
+      });
+      setEnterParentModal(null);
+      router.push('/family');
+    } catch (err) {
+      notify(err instanceof Error ? err.message : 'Could not enter parent portal.');
+    } finally {
+      setEnteringParentId(null);
     }
   };
 
@@ -1190,7 +1447,7 @@ export default function AdminPortalPage() {
     { id: 'workforce', label: 'Teachers', count: staffList.length },
     { id: 'programs', label: 'Programs', count: roomsList.length },
     { id: 'calendar', label: 'Calendar' },
-    { id: 'schedules', label: 'Schedules', badge: 'Plus' },
+    { id: 'schedules', label: 'Schedules' },
     { id: 'menus', label: 'Menus' },
     { id: 'settings', label: 'Settings' },
   ];
@@ -1198,18 +1455,11 @@ export default function AdminPortalPage() {
   const mainNavItems: Array<{ id: AdminTab; label: string; icon: string; badge?: string; count?: number }> = [
     { id: 'broadcast', label: 'Messaging', icon: 'chat_bubble_outline' },
     { id: 'billing', label: 'Fee Collect', icon: 'payments', count: invoices.length },
-    { id: 'expenses', label: 'Expenses', icon: 'account_balance_wallet', badge: 'Plus' },
-    { id: 'workforce', label: 'Teachers', icon: 'badge', count: staffList.length },
-    { id: 'learning', label: 'Learning', icon: 'menu_book', badge: 'Plus' },
-    { id: 'paperwork', label: 'Paperwork', icon: 'folder_open', badge: 'Plus' },
-    { id: 'enrollment', label: 'Enrollment', icon: 'assignment_ind' },
-    { id: 'crm', label: 'CRM', icon: 'contact_page' },
-    { id: 'admissions', label: 'Admissions', icon: 'group_add', badge: 'Plus', count: inquiries.length },
-  ];
-
-  const reportingItems: Array<{ id: AdminTab; label: string }> = [
-    { id: 'reports', label: 'Reports' },
-    { id: 'custom-reports', label: 'Custom reports' },
+    { id: 'expenses', label: 'Expenses', icon: 'account_balance_wallet' },
+    { id: 'learning', label: 'Learning', icon: 'menu_book' },
+    { id: 'paperwork', label: 'Paperwork', icon: 'folder_open' },
+    { id: 'admissions', label: 'Enquiry', icon: 'group_add', count: inquiries.length },
+    { id: 'subscription', label: 'Subscription', icon: 'workspace_premium' },
   ];
 
   if (!authChecked) {
@@ -1256,11 +1506,11 @@ export default function AdminPortalPage() {
           active: tab === item.id,
           onClick: () => setTab(item.id),
         })),
-        { id: 'reports', label: 'Reports', icon: 'bar_chart', active: tab === 'reports', onClick: () => setTab('reports') },
-        { id: 'custom-reports', label: 'Custom reports', icon: 'tune', active: tab === 'custom-reports', onClick: () => setTab('custom-reports') },
+        { id: 'export', label: 'Export', icon: 'picture_as_pdf', active: tab === 'export', onClick: () => setTab('export') },
         { id: 'incidents', label: 'Safety', icon: 'health_and_safety', active: tab === 'incidents', onClick: () => setTab('incidents') },
       ]}
       rightTitle="Quick Actions"
+      hideRightHeaderIcon
       studioActions={studioActions}
       leftFooter={
         <div className="relative overflow-hidden rounded-2xl border border-gemini-border bg-gradient-to-br from-purple-500/10 via-indigo-500/5 to-purple-500/15 p-4">
@@ -1398,38 +1648,21 @@ export default function AdminPortalPage() {
             </button>
           ))}
 
-          {/* Reporting (Collapsible) */}
-          <div>
-            <button
-              type="button"
-              onClick={() => setReportingOpen((o) => !o)}
-              className="flex w-full items-center justify-between rounded-2xl px-3.5 py-2 text-left text-sm text-gemini-text transition hover:bg-gemini-hover"
-            >
-              <span className="flex items-center gap-2.5 font-medium">
-                <Icon name="bar_chart" size={18} />
-                <span>Reporting</span>
-              </span>
-              <Icon name={reportingOpen ? 'expand_less' : 'expand_more'} size={18} />
-            </button>
-            {reportingOpen && (
-              <div className="mt-1 space-y-0.5 pl-6">
-                {reportingItems.map((item) => (
-                  <button
-                    key={item.id}
-                    type="button"
-                    onClick={() => setTab(item.id)}
-                    className={`flex w-full items-center justify-between rounded-xl px-3 py-1.5 text-left text-sm transition ${
-                      tab === item.id
-                        ? 'bg-gemini-pill text-gemini-pillText font-medium'
-                        : 'text-gemini-text hover:bg-gemini-hover'
-                    }`}
-                  >
-                    <span>{item.label}</span>
-                  </button>
-                ))}
-              </div>
-            )}
-          </div>
+          {/* Export */}
+          <button
+            type="button"
+            onClick={() => setTab('export')}
+            className={`flex w-full items-center justify-between rounded-2xl px-3.5 py-2 text-left text-sm transition ${
+              tab === 'export'
+                ? 'bg-gemini-pill text-gemini-pillText font-medium'
+                : 'text-gemini-text hover:bg-gemini-hover'
+            }`}
+          >
+            <span className="flex items-center gap-2.5 font-medium">
+              <Icon name="picture_as_pdf" size={18} />
+              <span>Export</span>
+            </span>
+          </button>
 
           {/* Safety */}
           <button
@@ -1872,16 +2105,19 @@ export default function AdminPortalPage() {
       {tab === 'overview' && (() => {
         const sessionName = getSession().fullName;
         const firstName = sessionName ? sessionName.split(/\s+/)[0] : 'Admin';
-        const paidMinor = invoices
-          .filter((inv) => inv.status.toLowerCase() === 'paid' || collectedInvoiceIds.includes(inv.id))
-          .reduce((acc, inv) => acc + (inv.total_minor || 0), 0);
+        const paidMinor = invoices.reduce(
+          (acc, inv) =>
+            acc +
+            (inv.status.toLowerCase() === 'paid' || collectedInvoiceIds.includes(inv.id)
+              ? inv.total_minor || 0
+              : inv.paid_minor || 0),
+          0,
+        );
         const pendingMinor = invoices
           .filter((inv) => inv.status.toLowerCase() !== 'paid' && !collectedInvoiceIds.includes(inv.id))
-          .reduce((acc, inv) => acc + (inv.total_minor || 0), 0);
+          .reduce((acc, inv) => acc + (inv.balance_minor ?? inv.total_minor ?? 0), 0);
         const totalFeeMinor = paidMinor + pendingMinor;
-        const feePct = totalFeeMinor > 0 ? Math.round((paidMinor / totalFeeMinor) * 100) : 78;
-        const collectedInr = totalFeeMinor > 0 ? Math.round(paidMinor / 100) : 93600;
-        const pendingInr = totalFeeMinor > 0 ? Math.round(pendingMinor / 100) : 26400;
+        const feePct = totalFeeMinor > 0 ? Math.round((paidMinor / totalFeeMinor) * 100) : 0;
 
         const periodStats =
           attendancePeriod === 'week'
@@ -1992,9 +2228,12 @@ export default function AdminPortalPage() {
               className="stat-card-gradient-amber flex items-center justify-between rounded-3xl border border-gemini-border p-5 text-left transition hover:border-gemini-primary"
             >
               <div>
-                <div className="text-xs font-semibold text-gemini-muted">Fee Collection</div>
+                <div className="text-xs font-semibold text-gemini-muted">Pending Dues</div>
                 <div className="mt-1.5 font-mono text-3xl font-bold text-gemini-text">
-                  {feePct}%
+                  ₹{Math.round(pendingMinor / 100).toLocaleString('en-IN')}
+                </div>
+                <div className="mt-0.5 text-[11px] font-medium text-gemini-muted">
+                  {feePct}% collected
                 </div>
               </div>
               <div className="flex h-11 w-11 items-center justify-center rounded-2xl bg-amber-500/15 text-amber-600 dark:text-amber-300">
@@ -2003,96 +2242,40 @@ export default function AdminPortalPage() {
             </button>
           </div>
 
-          {/* 2-Column Clean Summary Row */}
-          <div className="grid grid-cols-1 gap-5 lg:grid-cols-2">
-            {/* Quick Actions */}
-            <div className="rounded-3xl border border-gemini-border bg-gemini-elevated p-5">
-              <div className="mb-4 flex items-center justify-between">
-                <h2 className="text-sm font-bold text-gemini-text">Quick Actions</h2>
-                <Icon name="bolt" size={18} className="text-gemini-primary" />
-              </div>
-              <div className="grid grid-cols-2 gap-3">
-                <button
-                  type="button"
-                  onClick={() => setModal('student')}
-                  className="flex items-center gap-3 rounded-2xl border border-gemini-border bg-gemini-surface p-3.5 text-left transition hover:bg-gemini-hover"
-                >
-                  <div className="flex h-9 w-9 shrink-0 items-center justify-center rounded-xl bg-blue-500/15 text-blue-600 dark:text-blue-400">
-                    <Icon name="person_add" size={18} />
-                  </div>
-                  <span className="text-xs font-semibold text-gemini-text">Add Student</span>
-                </button>
-
-                <button
-                  type="button"
-                  onClick={() => setTab('rooms')}
-                  className="flex items-center gap-3 rounded-2xl border border-gemini-border bg-gemini-surface p-3.5 text-left transition hover:bg-gemini-hover"
-                >
-                  <div className="flex h-9 w-9 shrink-0 items-center justify-center rounded-xl bg-emerald-500/15 text-emerald-600 dark:text-emerald-400">
-                    <Icon name="meeting_room" size={18} />
-                  </div>
-                  <span className="text-xs font-semibold text-gemini-text">View Classes</span>
-                </button>
-
-                <button
-                  type="button"
-                  onClick={() => setTab('reports')}
-                  className="flex items-center gap-3 rounded-2xl border border-gemini-border bg-gemini-surface p-3.5 text-left transition hover:bg-gemini-hover"
-                >
-                  <div className="flex h-9 w-9 shrink-0 items-center justify-center rounded-xl bg-amber-500/15 text-amber-600 dark:text-amber-400">
-                    <Icon name="bar_chart" size={18} />
-                  </div>
-                  <span className="text-xs font-semibold text-gemini-text">Reports</span>
-                </button>
-
-                <button
-                  type="button"
-                  onClick={() => setTab('broadcast')}
-                  className="flex items-center gap-3 rounded-2xl border border-gemini-border bg-gemini-surface p-3.5 text-left transition hover:bg-gemini-hover"
-                >
-                  <div className="flex h-9 w-9 shrink-0 items-center justify-center rounded-xl bg-purple-500/15 text-purple-600 dark:text-purple-400">
-                    <Icon name="send" size={18} />
-                  </div>
-                  <span className="text-xs font-semibold text-gemini-text">Send Notice</span>
-                </button>
-              </div>
+          {/* Upcoming Events (Full Width) */}
+          <div className="rounded-3xl border border-gemini-border bg-gemini-elevated p-5">
+            <div className="mb-4 flex items-center justify-between">
+              <h2 className="text-sm font-bold text-gemini-text">Upcoming Events</h2>
+              <button
+                type="button"
+                onClick={() => setTab('calendar')}
+                className="flex items-center gap-1 text-xs font-semibold text-gemini-primary hover:underline"
+              >
+                <span>View All</span>
+                <Icon name="arrow_forward" size={14} />
+              </button>
             </div>
-
-            {/* Upcoming Events */}
-            <div className="rounded-3xl border border-gemini-border bg-gemini-elevated p-5">
-              <div className="mb-4 flex items-center justify-between">
-                <h2 className="text-sm font-bold text-gemini-text">Upcoming Events</h2>
+            <div className="space-y-2.5">
+              {upcomingList.map((ev) => (
                 <button
+                  key={ev.id}
                   type="button"
                   onClick={() => setTab('calendar')}
-                  className="flex items-center gap-1 text-xs font-semibold text-gemini-primary hover:underline"
+                  className="flex w-full items-center justify-between rounded-2xl bg-gemini-surface px-3.5 py-2.5 text-left transition hover:bg-gemini-hover"
                 >
-                  <span>View All</span>
-                  <Icon name="arrow_forward" size={14} />
-                </button>
-              </div>
-              <div className="space-y-2.5">
-                {upcomingList.map((ev) => (
-                  <button
-                    key={ev.id}
-                    type="button"
-                    onClick={() => setTab('calendar')}
-                    className="flex w-full items-center justify-between rounded-2xl bg-gemini-surface px-3.5 py-2.5 text-left transition hover:bg-gemini-hover"
-                  >
-                    <div className="flex min-w-0 items-center gap-3">
-                      <div className={`flex h-10 w-10 shrink-0 flex-col items-center justify-center rounded-xl ${ev.box}`}>
-                        <span className={`font-mono text-xs font-bold leading-none ${ev.num}`}>{ev.day}</span>
-                        <span className={`text-[9px] font-bold uppercase ${ev.mo}`}>{ev.month}</span>
-                      </div>
-                      <div className="min-w-0">
-                        <div className="truncate text-xs font-semibold text-gemini-text">{ev.title}</div>
-                        <div className="truncate text-[11px] text-gemini-muted">{ev.subtitle}</div>
-                      </div>
+                  <div className="flex min-w-0 items-center gap-3">
+                    <div className={`flex h-10 w-10 shrink-0 flex-col items-center justify-center rounded-xl ${ev.box}`}>
+                      <span className={`font-mono text-xs font-bold leading-none ${ev.num}`}>{ev.day}</span>
+                      <span className={`text-[9px] font-bold uppercase ${ev.mo}`}>{ev.month}</span>
                     </div>
-                    <Icon name="chevron_right" size={18} className="shrink-0 text-gemini-muted" />
-                  </button>
-                ))}
-              </div>
+                    <div className="min-w-0">
+                      <div className="truncate text-xs font-semibold text-gemini-text">{ev.title}</div>
+                      <div className="truncate text-[11px] text-gemini-muted">{ev.subtitle}</div>
+                    </div>
+                  </div>
+                  <Icon name="chevron_right" size={18} className="shrink-0 text-gemini-muted" />
+                </button>
+              ))}
             </div>
           </div>
 
@@ -2244,7 +2427,6 @@ export default function AdminPortalPage() {
                   count: selectedStudent.parents.length,
                 },
                 { id: 'fees' as const, label: 'Fees', icon: 'payments' },
-                { id: 'message' as const, label: 'Personal Message', icon: 'chat' },
               ].map((sec) => (
                 <button
                   key={sec.id}
@@ -2295,10 +2477,12 @@ export default function AdminPortalPage() {
                       <label className="mb-1 block text-xs text-gemini-muted">Enrollment Status</label>
                       <select
                         value={panelStatus}
-                        onChange={(e) => setPanelStatus(e.target.value as 'ACTIVE' | 'WAITLISTED' | 'PROSPECT' | 'WITHDRAWN')}
+                        onChange={(e) => setPanelStatus(e.target.value as 'ACTIVE' | 'WAITLISTED' | 'PROSPECT' | 'SUSPENDED' | 'INACTIVE' | 'WITHDRAWN')}
                         className="w-full rounded-2xl border border-gemini-border bg-gemini-elevated px-3 py-2 text-sm focus:outline-none"
                       >
                         <option value="ACTIVE">Active</option>
+                        <option value="SUSPENDED">Suspended</option>
+                        <option value="INACTIVE">Inactive (Deactivated)</option>
                         <option value="WAITLISTED">Waitlisted</option>
                         <option value="PROSPECT">Prospect</option>
                         <option value="WITHDRAWN">Withdrawn</option>
@@ -2507,6 +2691,17 @@ export default function AdminPortalPage() {
                                 type="button"
                                 onClick={() => {
                                   setOpenParentMenuId(null);
+                                  void handleEnterParentDashboard(selectedStudent.id, p.guardianship_id);
+                                }}
+                                className="flex w-full items-center gap-2 rounded-xl px-3 py-2 text-left text-xs text-gemini-primary hover:bg-gemini-hover"
+                              >
+                                <Icon name="login" size={15} />
+                                <span>Enter Parent Portal</span>
+                              </button>
+                              <button
+                                type="button"
+                                onClick={() => {
+                                  setOpenParentMenuId(null);
                                   handleGenerateParentCredentials(p.guardianship_id);
                                 }}
                                 className="flex w-full items-center gap-2 rounded-xl px-3 py-2 text-left text-xs hover:bg-gemini-hover"
@@ -2659,102 +2854,6 @@ export default function AdminPortalPage() {
                     )}
                   </div>
                 </div>
-            )}
-
-            {studentSection === 'message' && (
-              <div className="space-y-4">
-                <form
-                  onSubmit={handleSendParentMessage}
-                  className="rounded-3xl border border-gemini-border bg-gemini-surfaceAlt p-5"
-                >
-                  <div className="flex items-center gap-2">
-                    <Icon name="chat" size={18} className="text-gemini-primary" />
-                    <h2 className="text-sm font-medium">Personal Message to Parent</h2>
-                  </div>
-                  <p className="mt-1 text-xs text-gemini-muted">
-                    Send a direct update or note to {selectedStudent.first_name}&apos;s parent(s) via In-App & Web Push.
-                  </p>
-
-                  <div className="mt-4 space-y-3">
-                    <div>
-                      <label className="mb-1 block text-xs text-gemini-muted">Recipient Parent</label>
-                      <select
-                        value={dmTarget}
-                        onChange={(e) => setDmTarget(e.target.value)}
-                        className="w-full rounded-2xl border border-gemini-border bg-gemini-elevated px-3.5 py-2.5 text-sm focus:outline-none"
-                      >
-                        <option value="ALL">
-                          All Connected Parents ({selectedStudent.parents.filter((p) => p.email).length})
-                        </option>
-                        {selectedStudent.parents
-                          .filter((p) => Boolean(p.email))
-                          .map((p) => (
-                            <option key={p.guardianship_id} value={p.email!}>
-                              {p.full_name} ({formatLabel(p.relation)}) — {p.email}
-                            </option>
-                          ))}
-                      </select>
-                    </div>
-
-                    <div>
-                      <label className="mb-1 block text-xs text-gemini-muted">Subject</label>
-                      <input
-                        required
-                        type="text"
-                        placeholder={`e.g. ${selectedStudent.first_name}'s progress update`}
-                        value={dmTitle}
-                        onChange={(e) => setDmTitle(e.target.value)}
-                        className="w-full rounded-2xl border border-gemini-border bg-gemini-elevated px-3.5 py-2.5 text-sm focus:outline-none"
-                      />
-                    </div>
-
-                    <div>
-                      <label className="mb-1 block text-xs text-gemini-muted">Message</label>
-                      <textarea
-                        required
-                        rows={4}
-                        placeholder="Write a personal note for the parent..."
-                        value={dmBody}
-                        onChange={(e) => setDmBody(e.target.value)}
-                        className="w-full rounded-2xl border border-gemini-border bg-gemini-elevated px-3.5 py-2.5 text-sm focus:outline-none"
-                      />
-                    </div>
-
-                    <button
-                      type="submit"
-                      disabled={sendingDm || selectedStudent.parents.filter((p) => p.email).length === 0}
-                      className="inline-flex w-full items-center justify-center gap-2 rounded-full bg-gemini-pill py-2.5 text-sm font-medium text-gemini-pillText disabled:opacity-50"
-                    >
-                      <Icon name="send" size={16} />
-                      <span>{sendingDm ? 'Sending...' : 'Send Personal Message'}</span>
-                    </button>
-                  </div>
-                </form>
-
-                {/* Recent Sent Messages for This Student */}
-                <div className="rounded-3xl border border-gemini-border bg-gemini-surfaceAlt p-5">
-                  <h3 className="text-sm font-medium">Sent Messages</h3>
-                  <div className="mt-3 space-y-2">
-                    {sentDirectMessages
-                      .filter((m) => m.studentId === selectedStudent.id)
-                      .map((m) => (
-                        <div key={m.id} className="rounded-2xl bg-gemini-elevated p-3 text-xs">
-                          <div className="flex items-center justify-between">
-                            <span className="font-medium">{m.title}</span>
-                            <span className="font-mono text-[11px] text-gemini-muted">{m.sentAt}</span>
-                          </div>
-                          <div className="mt-1 text-gemini-muted">{m.body}</div>
-                          <div className="mt-1.5 text-[11px] text-gemini-primary">To: {m.to}</div>
-                        </div>
-                      ))}
-                    {sentDirectMessages.filter((m) => m.studentId === selectedStudent.id).length === 0 && (
-                      <p className="text-xs text-gemini-muted">
-                        No personal messages sent in this session yet.
-                      </p>
-                    )}
-                  </div>
-                </div>
-              </div>
             )}
 
             {studentSection === 'fees' && (() => {
@@ -2910,15 +3009,15 @@ export default function AdminPortalPage() {
             </button>
           </div>
 
-          <div className="overflow-hidden rounded-3xl border border-gemini-border bg-gemini-surfaceAlt">
+          <div className="overflow-visible rounded-3xl border border-gemini-border bg-gemini-surfaceAlt">
             <table className="w-full text-left text-sm">
               <thead className="border-b border-gemini-border bg-gemini-surface text-xs text-gemini-muted">
                 <tr>
-                  <th className="px-4 py-3 font-medium">Name</th>
+                  <th className="rounded-tl-3xl px-4 py-3 font-medium">Name</th>
                   <th className="px-4 py-3 font-medium">Code</th>
                   <th className="px-4 py-3 font-medium">Room</th>
                   <th className="px-4 py-3 font-medium">Parents</th>
-                  <th className="w-10 px-3 py-3" />
+                  <th className="w-20 rounded-tr-3xl px-3 py-3 text-right font-medium" />
                 </tr>
               </thead>
               <tbody className="divide-y divide-gemini-border">
@@ -2935,7 +3034,26 @@ export default function AdminPortalPage() {
                       className="cursor-pointer transition hover:bg-gemini-hover/60"
                     >
                       <td className="px-4 py-3.5 font-medium whitespace-nowrap">
-                        {student.first_name} {student.last_name}
+                        <div className="flex items-center gap-2">
+                          <span>
+                            {student.first_name} {student.last_name}
+                          </span>
+                          {student.status && student.status !== 'ACTIVE' && (
+                            <span
+                              className={`rounded-full px-2 py-0.5 text-[11px] font-medium ${
+                                student.status === 'SUSPENDED'
+                                  ? 'bg-amber-500/15 text-amber-700 dark:text-amber-300'
+                                  : student.status === 'WITHDRAWN'
+                                    ? 'bg-red-500/15 text-red-700 dark:text-red-300'
+                                    : 'bg-gemini-surface text-gemini-muted'
+                              }`}
+                            >
+                              {student.status === 'INACTIVE'
+                                ? 'Inactive'
+                                : student.status.charAt(0) + student.status.slice(1).toLowerCase()}
+                            </span>
+                          )}
+                        </div>
                       </td>
                       <td className="px-4 py-3.5 whitespace-nowrap">
                         {student.student_code ? (
@@ -2954,8 +3072,99 @@ export default function AdminPortalPage() {
                           {student.guardian_count} {student.guardian_count === 1 ? 'Parent' : 'Parents'}
                         </span>
                       </td>
-                      <td className="px-3 py-3.5 text-right text-gemini-muted">
-                        <Icon name="chevron_right" size={18} />
+                      <td
+                        className="px-3 py-3.5 text-right text-gemini-muted whitespace-nowrap"
+                        onClick={(e) => e.stopPropagation()}
+                      >
+                        <div className="inline-flex items-center justify-end gap-1">
+                          <button
+                            type="button"
+                            onClick={() => openStudentPanel(student)}
+                            aria-label={`Open ${student.first_name} ${student.last_name}`}
+                            className="flex h-8 w-8 items-center justify-center rounded-full text-gemini-muted hover:bg-gemini-hover"
+                          >
+                            <Icon name="chevron_right" size={18} />
+                          </button>
+                          <div className="relative inline-block text-left" data-student-menu>
+                            <button
+                              type="button"
+                              onClick={() =>
+                                setOpenStudentMenuId((cur) => (cur === student.id ? null : student.id))
+                              }
+                              aria-label={`More actions for ${student.first_name} ${student.last_name}`}
+                              className="flex h-8 w-8 items-center justify-center rounded-full text-gemini-muted hover:bg-gemini-hover"
+                            >
+                              <Icon name="more_vert" size={18} />
+                            </button>
+                            {openStudentMenuId === student.id && (
+                              <div className="absolute right-0 z-30 mt-1 w-48 rounded-2xl border border-gemini-border bg-gemini-elevated p-1.5 text-gemini-text shadow-lg">
+                                <button
+                                  type="button"
+                                  onClick={() => {
+                                    setOpenStudentMenuId(null);
+                                    openStudentPanel(student);
+                                  }}
+                                  className="flex w-full items-center gap-2 rounded-xl px-3 py-2 text-left text-xs hover:bg-gemini-hover"
+                                >
+                                  <Icon name="person" size={15} />
+                                  <span>View Profile</span>
+                                </button>
+                                {student.status !== 'ACTIVE' && (
+                                  <button
+                                    type="button"
+                                    onClick={() => handleStudentStatusChange(student, 'ACTIVE')}
+                                    className="flex w-full items-center gap-2 rounded-xl px-3 py-2 text-left text-xs text-emerald-700 hover:bg-gemini-hover dark:text-emerald-300"
+                                  >
+                                    <Icon name="check_circle" size={15} />
+                                    <span>Activate Student</span>
+                                  </button>
+                                )}
+                                {student.status !== 'SUSPENDED' && (
+                                  <button
+                                    type="button"
+                                    onClick={() => handleStudentStatusChange(student, 'SUSPENDED')}
+                                    className="flex w-full items-center gap-2 rounded-xl px-3 py-2 text-left text-xs text-amber-700 hover:bg-gemini-hover dark:text-amber-300"
+                                  >
+                                    <Icon name="pause_circle" size={15} />
+                                    <span>Suspend Student</span>
+                                  </button>
+                                )}
+                                {student.status !== 'INACTIVE' && (
+                                  <button
+                                    type="button"
+                                    onClick={() => handleStudentStatusChange(student, 'INACTIVE')}
+                                    className="flex w-full items-center gap-2 rounded-xl px-3 py-2 text-left text-xs hover:bg-gemini-hover"
+                                  >
+                                    <Icon name="block" size={15} />
+                                    <span>Deactivate Student</span>
+                                  </button>
+                                )}
+                                {student.status !== 'WITHDRAWN' && (
+                                  <button
+                                    type="button"
+                                    onClick={() => handleStudentStatusChange(student, 'WITHDRAWN')}
+                                    className="flex w-full items-center gap-2 rounded-xl px-3 py-2 text-left text-xs hover:bg-gemini-hover"
+                                  >
+                                    <Icon name="person_remove" size={15} />
+                                    <span>Mark Withdrawn</span>
+                                  </button>
+                                )}
+                                <div className="my-1 border-t border-gemini-border" />
+                                <button
+                                  type="button"
+                                  onClick={() => {
+                                    setOpenStudentMenuId(null);
+                                    setDeleteStudentModal(student);
+                                  }}
+                                  className="flex w-full items-center gap-2 rounded-xl px-3 py-2 text-left text-xs text-red-600 hover:bg-red-500/10 dark:text-red-400"
+                                >
+                                  <Icon name="delete" size={15} />
+                                  <span>Delete Student</span>
+                                </button>
+                              </div>
+                            )}
+                          </div>
+                        </div>
                       </td>
                     </tr>
                   ))}
@@ -3013,7 +3222,7 @@ export default function AdminPortalPage() {
           )}
 
           <div className="flex items-center justify-between">
-            <h1 className="google-sans-flex text-2xl font-normal">Admissions</h1>
+            <h1 className="google-sans-flex text-2xl font-normal">Enquiry</h1>
             <button
               type="button"
               onClick={() => setModal('inquiry')}
@@ -3038,7 +3247,13 @@ export default function AdminPortalPage() {
                       </span>
                     )}
                   </div>
-                  <div className="text-xs text-gemini-muted">Parent: {inq.parentName}</div>
+                  <div className="text-xs text-gemini-muted">
+                    Parent: {inq.parentName}
+                    {inq.parentPhone ? ` · ${inq.parentPhone}` : ''}
+                  </div>
+                  {inq.description && (
+                    <div className="mt-1 text-xs text-gemini-muted">{inq.description}</div>
+                  )}
                 </div>
                 <div className="flex items-center gap-2">
                   <span className="rounded-full bg-gemini-surface px-3 py-1 text-xs">
@@ -3074,6 +3289,10 @@ export default function AdminPortalPage() {
           inv.status.toUpperCase() === 'PAID' || collectedInvoiceIds.includes(inv.id);
 
         const pendingInvoices = invoices.filter((inv) => !isPaid(inv));
+        const totalDueMinor = pendingInvoices.reduce(
+          (sum, inv) => sum + (inv.balance_minor ?? inv.total_minor ?? 0),
+          0,
+        );
         const historyInvoices = invoices
           .filter((inv) => isPaid(inv))
           .filter((inv) => !feeHistoryDate || inv.due_date.slice(0, 10) === feeHistoryDate);
@@ -3089,10 +3308,21 @@ export default function AdminPortalPage() {
         return (
         <div className="space-y-4">
           <div className="flex flex-wrap items-center justify-between gap-3">
-            <h1 className="google-sans-flex text-2xl font-normal">Fee Collect</h1>
+            <div>
+              <h1 className="google-sans-flex text-2xl font-normal">Fee Collect</h1>
+              <p className="mt-0.5 text-xs text-gemini-muted">
+                Manage student dues, monthly invoice generation, discounts & payment history.
+              </p>
+            </div>
+            <div className="rounded-2xl border border-amber-500/30 bg-amber-500/10 px-4 py-2 text-xs">
+              <span className="text-amber-800 dark:text-amber-200">Total Dues: </span>
+              <strong className="font-mono text-sm text-amber-900 dark:text-amber-100">
+                ₹{Math.round(totalDueMinor / 100).toLocaleString('en-IN')}
+              </strong>
+            </div>
           </div>
 
-          {/* Pending Fees / History Tabs */}
+          {/* Dues / History / Generate Invoices Tabs */}
           <div className="flex flex-wrap items-center gap-2 border-b border-gemini-border pb-3">
             <button
               type="button"
@@ -3104,7 +3334,7 @@ export default function AdminPortalPage() {
               }`}
             >
               <Icon name="pending_actions" size={16} />
-              <span>Pending Fees</span>
+              <span>Dues</span>
               <span className="font-mono text-[11px] opacity-80">{pendingInvoices.length}</span>
             </button>
             <button
@@ -3122,69 +3352,276 @@ export default function AdminPortalPage() {
                 {invoices.filter((inv) => isPaid(inv)).length}
               </span>
             </button>
+            <button
+              type="button"
+              onClick={() => setFeeSection('generate')}
+              className={`inline-flex items-center gap-2 rounded-full px-4 py-2 text-xs font-medium transition ${
+                feeSection === 'generate'
+                  ? 'bg-gemini-pill text-gemini-pillText'
+                  : 'bg-gemini-surface text-gemini-text hover:bg-gemini-hover'
+              }`}
+            >
+              <Icon name="receipt_long" size={16} />
+              <span>Generate Invoices</span>
+            </button>
           </div>
 
           {feeSection === 'pending' ? (
             <div className="space-y-2.5">
-              {pendingInvoices.map((inv) => (
+              {pendingInvoices.map((inv) => {
+                const dueMinor = inv.balance_minor ?? inv.total_minor ?? 0;
+                const paidMinor = inv.paid_minor ?? 0;
+                const studentObj = studentsList.find((s) => s.id === inv.student_id);
+                return (
                 <div
                   key={inv.id}
                   className="flex flex-wrap items-center justify-between gap-3 rounded-3xl border border-gemini-border bg-gemini-surfaceAlt p-4"
                 >
                   <div>
                     <div className="font-medium">{resolveStudentLabel(inv.student_id)}</div>
-                    <div className="text-xs text-gemini-muted">
-                      Due {inv.due_date.slice(0, 10)}
+                    <div className="mt-0.5 text-xs text-gemini-muted">
+                      {studentObj?.room ? `${studentObj.room.name} · ` : ''}
+                      Due {inv.due_date.slice(0, 10)} · Total ₹{Math.round((inv.total_minor || 0) / 100).toLocaleString('en-IN')}
+                      {paidMinor > 0 ? ` · Paid ₹${Math.round(paidMinor / 100).toLocaleString('en-IN')}` : ''}
                     </div>
                   </div>
-                  <div className="flex flex-wrap items-center gap-2.5">
-                    <span className="font-mono text-sm font-medium">
-                      ₹{((inv.balance_minor ?? inv.total_minor) / 100).toLocaleString('en-IN')}
+                  <div className="flex flex-wrap items-center gap-2">
+                    <span className="font-mono text-sm font-semibold text-gemini-text">
+                      ₹{Math.round(dueMinor / 100).toLocaleString('en-IN')}
                     </span>
                     <span className="rounded-full bg-amber-100 px-3 py-1 text-xs font-medium text-amber-800 dark:bg-amber-950/60 dark:text-amber-200">
                       {formatLabel(inv.status)}
                     </span>
                     <button
                       type="button"
-                      disabled={payingInvoiceId === inv.id}
-                      onClick={() => {
-                        const studentObj = studentsList.find((s) => s.id === inv.student_id);
-                        const primaryParent = studentObj?.parents[0];
-                        void handlePayInvoiceWithRazorpay(
-                          inv.id,
-                          resolveStudentLabel(inv.student_id),
-                          inv.balance_minor ?? inv.total_minor,
-                          primaryParent?.full_name,
-                          primaryParent?.email ?? undefined,
-                        );
-                      }}
-                      className="rounded-full bg-gemini-pill px-3.5 py-1.5 text-xs font-medium text-gemini-pillText disabled:opacity-50"
+                      onClick={() =>
+                        setEditInvoiceModal({
+                          id: inv.id,
+                          studentLabel: resolveStudentLabel(inv.student_id),
+                          currentTotalInr: Math.round((inv.total_minor || 0) / 100),
+                          paidInr: Math.round(paidMinor / 100),
+                          newAmountInr: String(Math.round((inv.total_minor || 0) / 100)),
+                          discountReason: '',
+                        })
+                      }
+                      className="inline-flex items-center gap-1 rounded-full border border-gemini-border bg-gemini-surface px-3 py-1.5 text-xs font-medium hover:bg-gemini-hover"
                     >
-                      {payingInvoiceId === inv.id ? 'Processing...' : 'Pay with Razorpay'}
+                      <Icon name="edit" size={14} />
+                      <span>Edit / Discount</span>
                     </button>
                     <button
                       type="button"
                       disabled={payingInvoiceId === inv.id}
                       onClick={() =>
-                        void handleCollectFee(
+                        setCollectModal({
+                          id: inv.id,
+                          studentLabel: resolveStudentLabel(inv.student_id),
+                          dueInr: Math.round(dueMinor / 100),
+                          amountInr: String(Math.round(dueMinor / 100)),
+                          method: 'CASH',
+                        })
+                      }
+                      className="rounded-full bg-gemini-pill px-3.5 py-1.5 text-xs font-medium text-gemini-pillText hover:opacity-90 disabled:opacity-50"
+                    >
+                      Collect Payment
+                    </button>
+                    <button
+                      type="button"
+                      disabled={payingInvoiceId === inv.id}
+                      onClick={() => {
+                        const primaryParent = studentObj?.parents[0];
+                        void handlePayInvoiceWithRazorpay(
                           inv.id,
                           resolveStudentLabel(inv.student_id),
-                          inv.balance_minor ?? inv.total_minor,
-                        )
-                      }
-                      className="rounded-full border border-gemini-border bg-gemini-surface px-3.5 py-1.5 text-xs font-medium text-gemini-text hover:bg-gemini-hover disabled:opacity-50"
+                          dueMinor,
+                          primaryParent?.full_name,
+                          primaryParent?.email ?? undefined,
+                        );
+                      }}
+                      className="rounded-full border border-gemini-border bg-gemini-surface px-3 py-1.5 text-xs font-medium hover:bg-gemini-hover disabled:opacity-50"
                     >
-                      Collect Fee
+                      {payingInvoiceId === inv.id ? 'Processing...' : 'Online Pay'}
                     </button>
                   </div>
                 </div>
-              ))}
+                );
+              })}
               {pendingInvoices.length === 0 && (
                 <div className="rounded-3xl border border-gemini-border bg-gemini-surfaceAlt p-6 text-center text-sm text-gemini-muted">
-                  All fees have been collected!
+                  All dues have been collected! Go to &quot;Generate Invoices&quot; to create monthly or custom student invoices.
                 </div>
               )}
             </div>
+          ) : feeSection === 'generate' ? (
+            <form
+              onSubmit={async (e) => {
+                e.preventDefault();
+                setGeneratingInvoices(true);
+                try {
+                  const res = await apiFetch<{
+                    month: string;
+                    generated_count: number;
+                    skipped_count: number;
+                  }>('/billing/invoices/generate-monthly', {
+                    method: 'POST',
+                    roleOverride: 'BRANCH_ADMIN',
+                    body: JSON.stringify({
+                      month: genFeeForm.month,
+                      due_date: genFeeForm.due_date || undefined,
+                      ...(genFeeForm.scope === 'ROOM' && genFeeForm.room_id
+                        ? { room_id: genFeeForm.room_id }
+                        : {}),
+                      ...(genFeeForm.scope === 'STUDENT' && genFeeForm.student_id
+                        ? {
+                            student_id: genFeeForm.student_id,
+                            ...(genFeeForm.custom_amount_inr
+                              ? { custom_amount_minor: Math.round(Number(genFeeForm.custom_amount_inr) * 100) }
+                              : {}),
+                            ...(genFeeForm.description.trim()
+                              ? { description: genFeeForm.description.trim() }
+                              : {}),
+                          }
+                        : {}),
+                    }),
+                  });
+                  await invoicesQuery.refetch();
+                  setFeeSection('pending');
+                  notify(
+                    `Generated ${res.generated_count} invoice(s) for ${res.month}${
+                      res.skipped_count > 0 ? ` (${res.skipped_count} skipped)` : ''
+                    }.`,
+                  );
+                } catch (err) {
+                  notify(err instanceof Error ? err.message : 'Could not generate invoices.');
+                } finally {
+                  setGeneratingInvoices(false);
+                }
+              }}
+              className="max-w-xl space-y-4 rounded-3xl border border-gemini-border bg-gemini-surfaceAlt p-5"
+            >
+              <div>
+                <h2 className="text-sm font-semibold text-gemini-text">
+                  Monthly & Custom Invoice Generator
+                </h2>
+                <p className="mt-0.5 text-xs text-gemini-muted">
+                  Automatically calculates each student&apos;s class fee, or set a custom fee for a particular student. You can always edit or apply discounts later in Dues.
+                </p>
+              </div>
+
+              <div className="grid grid-cols-2 gap-3">
+                <div>
+                  <label className="mb-1 block text-xs text-gemini-muted">Billing Month</label>
+                  <input
+                    required
+                    type="month"
+                    value={genFeeForm.month}
+                    onChange={(e) =>
+                      setGenFeeForm({
+                        ...genFeeForm,
+                        month: e.target.value,
+                        due_date: `${e.target.value}-10`,
+                      })
+                    }
+                    className="w-full rounded-2xl border border-gemini-border bg-gemini-elevated px-3.5 py-2 font-mono text-sm focus:outline-none"
+                  />
+                </div>
+                <div>
+                  <label className="mb-1 block text-xs text-gemini-muted">Due Date</label>
+                  <input
+                    required
+                    type="date"
+                    value={genFeeForm.due_date}
+                    onChange={(e) => setGenFeeForm({ ...genFeeForm, due_date: e.target.value })}
+                    className="w-full rounded-2xl border border-gemini-border bg-gemini-elevated px-3.5 py-2 font-mono text-sm focus:outline-none"
+                  />
+                </div>
+              </div>
+
+              <div>
+                <label className="mb-1 block text-xs text-gemini-muted">Generate For</label>
+                <div className="flex flex-wrap gap-2">
+                  {(
+                    [
+                      { id: 'ALL', label: 'All Active Students' },
+                      { id: 'ROOM', label: 'Specific Class' },
+                      { id: 'STUDENT', label: 'Particular Student' },
+                    ] as const
+                  ).map((opt) => (
+                    <button
+                      key={opt.id}
+                      type="button"
+                      onClick={() => setGenFeeForm({ ...genFeeForm, scope: opt.id })}
+                      className={`rounded-full px-3.5 py-1.5 text-xs font-medium transition ${
+                        genFeeForm.scope === opt.id
+                          ? 'bg-gemini-pill text-gemini-pillText'
+                          : 'border border-gemini-border bg-gemini-surface text-gemini-text hover:bg-gemini-hover'
+                      }`}
+                    >
+                      {opt.label}
+                    </button>
+                  ))}
+                </div>
+              </div>
+
+              {genFeeForm.scope === 'ROOM' && (
+                <select
+                  required
+                  value={genFeeForm.room_id}
+                  onChange={(e) => setGenFeeForm({ ...genFeeForm, room_id: e.target.value })}
+                  className="w-full rounded-2xl border border-gemini-border bg-gemini-elevated px-4 py-2.5 text-sm focus:outline-none"
+                >
+                  <option value="">Select Class</option>
+                  {roomsList.map((r) => (
+                    <option key={r.id} value={r.id}>
+                      {r.name} (₹{Math.round((r.total_fee_minor || r.base_fee_minor || 0) / 100).toLocaleString('en-IN')})
+                    </option>
+                  ))}
+                </select>
+              )}
+
+              {genFeeForm.scope === 'STUDENT' && (
+                <div className="space-y-3">
+                  <select
+                    required
+                    value={genFeeForm.student_id}
+                    onChange={(e) => setGenFeeForm({ ...genFeeForm, student_id: e.target.value })}
+                    className="w-full rounded-2xl border border-gemini-border bg-gemini-elevated px-4 py-2.5 text-sm focus:outline-none"
+                  >
+                    <option value="">Select Student</option>
+                    {studentsList.map((s) => (
+                      <option key={s.id} value={s.id}>
+                        {s.first_name} {s.last_name} {s.student_code ? `(${s.student_code})` : ''} — {s.room?.name ?? 'No Class'}
+                      </option>
+                    ))}
+                  </select>
+                  <div className="grid grid-cols-2 gap-2">
+                    <input
+                      type="number"
+                      min={0}
+                      placeholder="Custom Fee ₹ (Optional)"
+                      value={genFeeForm.custom_amount_inr}
+                      onChange={(e) => setGenFeeForm({ ...genFeeForm, custom_amount_inr: e.target.value })}
+                      className="rounded-2xl border border-gemini-border bg-gemini-elevated px-4 py-2.5 font-mono text-sm focus:outline-none"
+                    />
+                    <input
+                      placeholder="Fee Description (Optional)"
+                      value={genFeeForm.description}
+                      onChange={(e) => setGenFeeForm({ ...genFeeForm, description: e.target.value })}
+                      className="rounded-2xl border border-gemini-border bg-gemini-elevated px-4 py-2.5 text-sm focus:outline-none"
+                    />
+                  </div>
+                </div>
+              )}
+
+              <button
+                type="submit"
+                disabled={generatingInvoices}
+                className="inline-flex w-full items-center justify-center gap-2 rounded-full bg-gemini-pill py-2.5 text-sm font-medium text-gemini-pillText hover:opacity-90 disabled:opacity-50"
+              >
+                <Icon name="receipt_long" size={17} />
+                <span>{generatingInvoices ? 'Generating...' : 'Generate Monthly Invoices'}</span>
+              </button>
+            </form>
           ) : (
             <div className="space-y-4">
               {/* Date Filter Bar */}
@@ -3405,109 +3842,167 @@ export default function AdminPortalPage() {
               .map((st) => (
                 <div
                   key={st.id}
-                  className="flex flex-col gap-3 rounded-3xl border border-gemini-border bg-gemini-surfaceAlt p-4"
+                  className="flex items-start justify-between gap-3 rounded-3xl border border-gemini-border bg-gemini-surfaceAlt p-4"
                 >
-                  <div className="flex items-start justify-between gap-3">
-                    <div className="min-w-0">
-                      <div className="flex items-center gap-2">
-                        <span className="font-medium">{st.full_name}</span>
-                        <span className="rounded-full bg-gemini-pill px-2.5 py-0.5 text-[11px] font-medium text-gemini-pillText">
-                          {formatLabel(st.role)}
+                  <div className="min-w-0">
+                    <div className="flex flex-wrap items-center gap-2">
+                      <span className="font-medium">{st.full_name}</span>
+                      <span className="rounded-full bg-gemini-pill px-2.5 py-0.5 text-[11px] font-medium text-gemini-pillText">
+                        {formatLabel(st.role)}
+                      </span>
+                      {st.status === 'SUSPENDED' && (
+                        <span className="rounded-full bg-amber-500/15 px-2.5 py-0.5 text-[11px] font-medium text-amber-700 dark:text-amber-300">
+                          Suspended
                         </span>
-                      </div>
-                      <div className="mt-0.5 text-xs text-gemini-muted">
-                        {st.email ?? 'No email'} ·{' '}
-                        {st.assigned_rooms.length > 0
-                          ? st.assigned_rooms
-                              .map((r) => `${r.name}${r.classCode ? ` (${r.classCode})` : ''}`)
-                              .join(', ')
-                          : 'All Classes'}
-                      </div>
+                      )}
                     </div>
+                    <div className="mt-0.5 text-xs text-gemini-muted">
+                      {st.email ?? 'No email'} ·{' '}
+                      {st.assigned_rooms.length > 0
+                        ? st.assigned_rooms
+                            .map((r) => `${r.name}${r.classCode ? ` (${r.classCode})` : ''}`)
+                            .join(', ')
+                        : 'All Classes'}
+                    </div>
+                  </div>
+
+                  <div className="relative shrink-0" data-staff-menu>
                     <button
                       type="button"
                       onClick={() =>
-                        setEditingStaff({
-                          id: st.id,
-                          full_name: st.full_name,
-                          email: st.email ?? '',
-                          phone: st.phone ?? '',
-                          role: (st.role as 'TEACHER' | 'STAFF' | 'BRANCH_ADMIN' | 'ACCOUNTANT') || 'TEACHER',
-                          assigned_room_ids: st.assigned_rooms.map((r) => r.id),
-                        })
+                        setOpenStaffMenuId((cur) => (cur === st.id ? null : st.id))
                       }
-                      className="inline-flex shrink-0 items-center gap-1 rounded-full border border-gemini-border bg-gemini-surface px-3 py-1.5 text-xs font-medium hover:bg-gemini-hover"
+                      aria-label={`More actions for ${st.full_name}`}
+                      className="flex h-8 w-8 items-center justify-center rounded-full text-gemini-muted hover:bg-gemini-hover"
                     >
-                      <Icon name="edit" size={14} />
-                      <span>Edit</span>
+                      <Icon name="more_vert" size={18} />
                     </button>
-                  </div>
-                  <div className="flex flex-wrap items-center gap-2">
-                    {(st.role === 'TEACHER' || st.role === 'STAFF') && (
-                      <button
-                        type="button"
-                        onClick={async () => {
-                          try {
-                            const res = await apiFetch<{
-                              access_token: string;
-                              org_id: string;
-                              branch_id: string;
-                              user_id: string;
-                              full_name: string;
-                              role: PortalRole;
-                            }>(`/staff/${st.id}/enter`, {
-                              method: 'POST',
-                              roleOverride: 'BRANCH_ADMIN',
+                    {openStaffMenuId === st.id && (
+                      <div className="absolute right-0 z-30 mt-1 w-48 rounded-2xl border border-gemini-border bg-gemini-elevated p-1.5 text-gemini-text shadow-lg">
+                        {(st.role === 'TEACHER' || st.role === 'STAFF') && (
+                          <button
+                            type="button"
+                            disabled={st.status === 'SUSPENDED'}
+                            onClick={async () => {
+                              setOpenStaffMenuId(null);
+                              try {
+                                const res = await apiFetch<{
+                                  access_token: string;
+                                  org_id: string;
+                                  branch_id: string;
+                                  user_id: string;
+                                  full_name: string;
+                                  role: PortalRole;
+                                }>(`/staff/${st.id}/enter`, {
+                                  method: 'POST',
+                                  roleOverride: 'BRANCH_ADMIN',
+                                });
+                                const admin = getSession();
+                                window.localStorage.setItem(
+                                  'xorbay_return_session',
+                                  JSON.stringify({ ...admin, returnTo: '/admin' }),
+                                );
+                                setSession({
+                                  token: res.access_token,
+                                  refreshToken: undefined,
+                                  orgId: res.org_id,
+                                  branchId: res.branch_id,
+                                  userId: res.user_id,
+                                  fullName: res.full_name,
+                                  role: res.role,
+                                });
+                                router.push('/teacher');
+                              } catch (err) {
+                                notify(err instanceof Error ? err.message : 'Could not enter teacher dashboard.');
+                              }
+                            }}
+                            className="flex w-full items-center gap-2 rounded-xl px-3 py-2 text-left text-xs hover:bg-gemini-hover disabled:opacity-40"
+                          >
+                            <Icon name="login" size={15} className="text-gemini-primary" />
+                            <span>Enter Dashboard</span>
+                          </button>
+                        )}
+                        <button
+                          type="button"
+                          onClick={async () => {
+                            setOpenStaffMenuId(null);
+                            try {
+                              const res = await apiFetch<{
+                                full_name: string;
+                                email: string | null;
+                                temporary_password: string;
+                              }>(`/staff/${st.id}/generate-credentials`, {
+                                method: 'POST',
+                                roleOverride: 'BRANCH_ADMIN',
+                              });
+                              setGeneratedStaffCreds(res);
+                              await staffQuery.refetch();
+                              notify(`Generated password for ${res.full_name}.`);
+                            } catch (err) {
+                              notify(err instanceof Error ? err.message : 'Could not generate password.');
+                            }
+                          }}
+                          className="flex w-full items-center gap-2 rounded-xl px-3 py-2 text-left text-xs hover:bg-gemini-hover"
+                        >
+                          <Icon name="key" size={15} />
+                          <span>Generate Password</span>
+                        </button>
+                        <button
+                          type="button"
+                          onClick={() => {
+                            setOpenStaffMenuId(null);
+                            setEditingStaff({
+                              id: st.id,
+                              full_name: st.full_name,
+                              email: st.email ?? '',
+                              phone: st.phone ?? '',
+                              role:
+                                st.role === 'STAFF'
+                                  ? 'TEACHER'
+                                  : ((st.role as 'TEACHER' | 'BRANCH_ADMIN' | 'ACCOUNTANT') || 'TEACHER'),
+                              assigned_room_ids: st.assigned_rooms.map((r) => r.id),
                             });
-                            const admin = getSession();
-                            window.localStorage.setItem(
-                              'xorbay_return_session',
-                              JSON.stringify({ ...admin, returnTo: '/admin' }),
-                            );
-                            setSession({
-                              token: res.access_token,
-                              refreshToken: undefined,
-                              orgId: res.org_id,
-                              branchId: res.branch_id,
-                              userId: res.user_id,
-                              fullName: res.full_name,
-                              role: res.role,
+                          }}
+                          className="flex w-full items-center gap-2 rounded-xl px-3 py-2 text-left text-xs hover:bg-gemini-hover"
+                        >
+                          <Icon name="edit" size={15} />
+                          <span>Edit Details</span>
+                        </button>
+                        <button
+                          type="button"
+                          onClick={() => handleToggleStaffSuspend(st)}
+                          className={`flex w-full items-center gap-2 rounded-xl px-3 py-2 text-left text-xs hover:bg-gemini-hover ${
+                            st.status === 'SUSPENDED'
+                              ? 'text-emerald-700 dark:text-emerald-300'
+                              : 'text-amber-700 dark:text-amber-300'
+                          }`}
+                        >
+                          <Icon
+                            name={st.status === 'SUSPENDED' ? 'check_circle' : 'pause_circle'}
+                            size={15}
+                          />
+                          <span>
+                            {st.status === 'SUSPENDED' ? 'Activate Teacher' : 'Suspend Teacher'}
+                          </span>
+                        </button>
+                        <div className="my-1 border-t border-gemini-border" />
+                        <button
+                          type="button"
+                          onClick={() => {
+                            setOpenStaffMenuId(null);
+                            setDeleteStaffModal({
+                              id: st.id,
+                              full_name: st.full_name,
+                              email: st.email,
                             });
-                            router.push('/teacher');
-                          } catch (err) {
-                            notify(err instanceof Error ? err.message : 'Could not enter teacher dashboard.');
-                          }
-                        }}
-                        className="inline-flex items-center gap-1 rounded-full bg-gemini-pill px-3 py-1.5 text-xs font-medium text-gemini-pillText hover:opacity-90"
-                      >
-                        <Icon name="login" size={14} />
-                        <span>Enter Dashboard</span>
-                      </button>
+                          }}
+                          className="flex w-full items-center gap-2 rounded-xl px-3 py-2 text-left text-xs text-red-600 hover:bg-red-500/10 dark:text-red-400"
+                        >
+                          <Icon name="delete" size={15} />
+                          <span>Delete Teacher</span>
+                        </button>
+                      </div>
                     )}
-                    <button
-                      type="button"
-                      onClick={async () => {
-                        try {
-                          const res = await apiFetch<{
-                            full_name: string;
-                            email: string | null;
-                            temporary_password: string;
-                          }>(`/staff/${st.id}/generate-credentials`, {
-                            method: 'POST',
-                            roleOverride: 'BRANCH_ADMIN',
-                          });
-                          setGeneratedStaffCreds(res);
-                          await staffQuery.refetch();
-                          notify(`Generated password for ${res.full_name}.`);
-                        } catch (err) {
-                          notify(err instanceof Error ? err.message : 'Could not generate password.');
-                        }
-                      }}
-                      className="inline-flex items-center gap-1 rounded-full border border-gemini-border bg-gemini-surface px-3 py-1.5 text-xs font-medium hover:bg-gemini-hover"
-                    >
-                      <Icon name="key" size={14} />
-                      <span>Generate Password</span>
-                    </button>
                   </div>
                 </div>
               ))}
@@ -3690,6 +4185,21 @@ export default function AdminPortalPage() {
                           </button>
                           {openParentMenuId === `list-${row.studentObj.id}` && (
                             <div className="absolute right-0 z-20 mt-1 w-48 rounded-2xl border border-gemini-border bg-gemini-elevated p-1.5 shadow-lg">
+                              <button
+                                type="button"
+                                onClick={() => {
+                                  setOpenParentMenuId(null);
+                                  setEnterParentModal({
+                                    studentId: row.studentObj.id,
+                                    studentName: row.studentName,
+                                    parents: row.parents,
+                                  });
+                                }}
+                                className="flex w-full items-center gap-2 rounded-xl px-3 py-2 text-left text-xs font-medium text-gemini-primary hover:bg-gemini-hover"
+                              >
+                                <Icon name="login" size={15} />
+                                <span>Enter Parent Portal</span>
+                              </button>
                               <button
                                 type="button"
                                 onClick={() => {
@@ -5085,29 +5595,165 @@ export default function AdminPortalPage() {
         );
       })()}
 
-      {tab === 'learning' && (
-        <div className="space-y-4">
-          <h1 className="google-sans-flex text-2xl font-normal">Learning & Curriculum</h1>
-          <div className="grid gap-3 sm:grid-cols-2">
-            {[
-              { title: 'Early Literacy & Phonics', band: 'LKG & UKG', lessons: 24 },
-              { title: 'Montessori Numeracy & Counting', band: 'LKG & UKG', lessons: 18 },
-              { title: 'Sensory Exploration & Motor Skills', band: 'Playful', lessons: 16 },
-              { title: 'Social-Emotional & Story Circle', band: 'Dorma', lessons: 20 },
-            ].map((unit) => (
-              <div
-                key={unit.title}
-                className="rounded-3xl border border-gemini-border bg-gemini-surfaceAlt p-5"
-              >
-                <div className="font-medium">{unit.title}</div>
-                <div className="mt-1 text-xs text-gemini-muted">
-                  Class Group: {unit.band} · {unit.lessons} lesson plans
-                </div>
+      {tab === 'learning' && (() => {
+        const allItems = learningQuery.data?.items ?? [];
+        const q = search.trim().toLowerCase();
+        const filteredItems = allItems.filter((item) => {
+          if (learningRoomFilter !== 'ALL' && item.room_id !== learningRoomFilter) return false;
+          if (learningTeacherFilter !== 'ALL' && item.teacher_id !== learningTeacherFilter) return false;
+          if (!q) return true;
+          const dataText = JSON.stringify(item.data ?? {}).toLowerCase();
+          return (
+            item.student_name.toLowerCase().includes(q) ||
+            item.room_name.toLowerCase().includes(q) ||
+            item.teacher_name.toLowerCase().includes(q) ||
+            item.type.toLowerCase().includes(q) ||
+            dataText.includes(q)
+          );
+        });
+
+        const describeActivity = (item: (typeof allItems)[number]) => {
+          const d = item.data ?? {};
+          const title =
+            (typeof d.title === 'string' && d.title) ||
+            (typeof d.subject === 'string' && d.subject) ||
+            (typeof d.activity === 'string' && d.activity) ||
+            (typeof d.topic === 'string' && d.topic) ||
+            formatLabel(item.type);
+          const note =
+            (typeof d.notes === 'string' && d.notes) ||
+            (typeof d.note === 'string' && d.note) ||
+            (typeof d.description === 'string' && d.description) ||
+            (typeof d.meal === 'string' && d.meal) ||
+            '';
+          return { title, note };
+        };
+
+        return (
+          <div className="space-y-5">
+            <div className="flex flex-wrap items-center justify-between gap-3">
+              <div>
+                <h1 className="google-sans-flex text-2xl font-normal">Learning & Classroom Activities</h1>
+                <p className="mt-1 text-xs text-gemini-muted">
+                  See what teachers are teaching students, classroom subjects, and logged activities.
+                </p>
               </div>
-            ))}
+              <div className="flex flex-wrap items-center gap-2">
+                <select
+                  value={learningRoomFilter}
+                  onChange={(e) => setLearningRoomFilter(e.target.value)}
+                  className="rounded-full border border-gemini-border bg-gemini-surfaceAlt px-3.5 py-1.5 text-xs focus:outline-none"
+                >
+                  <option value="ALL">All Classes</option>
+                  {roomsList.map((r) => (
+                    <option key={r.id} value={r.id}>
+                      {r.name}
+                    </option>
+                  ))}
+                </select>
+                <select
+                  value={learningTeacherFilter}
+                  onChange={(e) => setLearningTeacherFilter(e.target.value)}
+                  className="rounded-full border border-gemini-border bg-gemini-surfaceAlt px-3.5 py-1.5 text-xs focus:outline-none"
+                >
+                  <option value="ALL">All Teachers</option>
+                  {staffList.map((st) => (
+                    <option key={st.id} value={st.user_id}>
+                      {st.full_name}
+                    </option>
+                  ))}
+                </select>
+              </div>
+            </div>
+
+            {/* Class Subjects & Activities Overview */}
+            {roomsList.some((r) =>
+              r.fee_items.some((f) => f.category === 'SUBJECT' || f.category === 'ACTIVITY'),
+            ) && (
+              <div className="grid gap-3 sm:grid-cols-2 lg:grid-cols-3">
+                {roomsList
+                  .filter((r) =>
+                    r.fee_items.some((f) => f.category === 'SUBJECT' || f.category === 'ACTIVITY'),
+                  )
+                  .map((r) => (
+                    <div
+                      key={r.id}
+                      className="rounded-3xl border border-gemini-border bg-gemini-surfaceAlt p-4"
+                    >
+                      <div className="flex items-center justify-between gap-2">
+                        <span className="text-sm font-medium text-gemini-text">{r.name}</span>
+                        {r.class_code && (
+                          <span className="rounded-full bg-gemini-surface px-2 py-0.5 font-mono text-[11px] text-gemini-primary">
+                            {r.class_code}
+                          </span>
+                        )}
+                      </div>
+                      <div className="mt-2 flex flex-wrap gap-1.5">
+                        {r.fee_items
+                          .filter((f) => f.category === 'SUBJECT' || f.category === 'ACTIVITY')
+                          .map((item) => (
+                            <span
+                              key={item.id}
+                              className="rounded-full bg-gemini-pill px-2.5 py-0.5 text-[11px] font-medium text-gemini-pillText"
+                            >
+                              {item.title}
+                            </span>
+                          ))}
+                      </div>
+                    </div>
+                  ))}
+              </div>
+            )}
+
+            {/* Live Teacher Learning & Activity Log */}
+            <div className="space-y-2.5">
+              {filteredItems.map((item) => {
+                const { title, note } = describeActivity(item);
+                return (
+                  <div
+                    key={item.id}
+                    className="flex flex-wrap items-start justify-between gap-3 rounded-3xl border border-gemini-border bg-gemini-surfaceAlt p-4"
+                  >
+                    <div className="min-w-0 space-y-1">
+                      <div className="flex flex-wrap items-center gap-2">
+                        <span className="rounded-full bg-gemini-pill px-2.5 py-0.5 text-[11px] font-medium text-gemini-pillText">
+                          {formatLabel(item.type)}
+                        </span>
+                        <span className="font-medium text-gemini-text">{title}</span>
+                      </div>
+                      {note && <p className="text-xs text-gemini-muted">{note}</p>}
+                      <div className="flex flex-wrap items-center gap-2 text-xs text-gemini-muted">
+                        <span>
+                          Student: <strong className="text-gemini-text">{item.student_name}</strong>
+                          {item.student_code ? ` (${item.student_code})` : ''}
+                        </span>
+                        <span>· Class: {item.room_name}</span>
+                        <span>· Taught by: {item.teacher_name}</span>
+                      </div>
+                    </div>
+                    <div className="shrink-0 font-mono text-[11px] text-gemini-muted">
+                      {new Date(item.occurred_at).toLocaleString('en-IN', {
+                        day: '2-digit',
+                        month: 'short',
+                        hour: '2-digit',
+                        minute: '2-digit',
+                      })}
+                    </div>
+                  </div>
+                );
+              })}
+
+              {filteredItems.length === 0 && (
+                <div className="rounded-3xl border border-gemini-border bg-gemini-surfaceAlt p-6 text-center text-xs text-gemini-muted">
+                  {learningQuery.isLoading
+                    ? 'Loading classroom learning & activities...'
+                    : 'No learning sessions or activities logged by teachers yet.'}
+                </div>
+              )}
+            </div>
           </div>
-        </div>
-      )}
+        );
+      })()}
 
       {tab === 'paperwork' && (
         <div className="space-y-4">
@@ -5132,150 +5778,960 @@ export default function AdminPortalPage() {
         </div>
       )}
 
-      {tab === 'enrollment' && (
-        <div className="space-y-4">
-          <h1 className="google-sans-flex text-2xl font-normal">Enrollment</h1>
-          <div className="grid gap-3 sm:grid-cols-2">
-            {roomsList.map((r) => {
-              const enrolled = studentsList.filter((s) => s.room?.id === r.id).length;
-              return (
-                <div
-                  key={r.id}
-                  className="rounded-3xl border border-gemini-border bg-gemini-surfaceAlt p-5"
-                >
-                  <div className="flex items-center justify-between">
-                    <span className="font-medium">{r.name}</span>
-                    <span className="font-mono text-xs">{enrolled} enrolled</span>
-                  </div>
-                  <div className="mt-1 text-xs text-gemini-muted">{r.age_band}</div>
-                </div>
-              );
-            })}
-          </div>
-        </div>
-      )}
+      {tab === 'subscription' && (() => {
+        const current = subStatusQuery.data;
+        const plans = subPlansQuery.data?.plans ?? [];
+        const cycleSuffix: Record<'MONTHLY' | 'SIX_MONTH' | 'YEARLY', string> = {
+          MONTHLY: 'month',
+          SIX_MONTH: '6 months',
+          YEARLY: 'year',
+        };
 
-      {tab === 'crm' && (
-        <div className="space-y-4">
-          <h1 className="google-sans-flex text-2xl font-normal">CRM</h1>
-          <div className="grid gap-3 sm:grid-cols-3">
-            {[
-              { label: 'Active Inquiries', value: inquiries.length },
-              { label: 'Enrolled Students', value: studentsList.length },
-              { label: 'Linked Parents', value: studentsList.reduce((acc, s) => acc + s.parents.length, 0) },
-            ].map((c) => (
-              <div key={c.label} className="rounded-3xl bg-gemini-surface p-5">
-                <div className="text-xs text-gemini-muted">{c.label}</div>
-                <div className="mt-2 font-mono text-3xl font-medium">{c.value}</div>
+        const handleApplyCoupon = async () => {
+          const code = subCouponCode.trim().toUpperCase();
+          if (!code) {
+            setAppliedSubCoupon(null);
+            return;
+          }
+          try {
+            const res = await apiFetch<{
+              valid: boolean;
+              coupon_code: string;
+              discount_type: 'PERCENT' | 'FLAT_INR';
+              discount_value: number;
+            }>('/subscription/validate-coupon', {
+              method: 'POST',
+              roleOverride: 'BRANCH_ADMIN',
+              body: JSON.stringify({ base_price_inr: 1000, coupon_code: code }),
+            });
+            setAppliedSubCoupon({
+              coupon_code: res.coupon_code,
+              discount_type: res.discount_type,
+              discount_value: res.discount_value,
+            });
+            notify(`Coupon ${res.coupon_code} applied.`);
+          } catch (err) {
+            setAppliedSubCoupon(null);
+            notify(err instanceof Error ? err.message : 'Invalid coupon code.');
+          }
+        };
+
+        const handlePayPlan = async (planId: string) => {
+          setPayingPlanId(planId);
+          try {
+            const checkout = await apiFetch<{
+              free_activated: boolean;
+              mode?: 'sandbox' | 'production';
+              order_id?: string;
+              payment_session_id?: string;
+            }>('/subscription/checkout', {
+              method: 'POST',
+              roleOverride: 'BRANCH_ADMIN',
+              body: JSON.stringify({
+                plan_id: planId,
+                cycle: subCycle,
+                coupon_code: appliedSubCoupon?.coupon_code || undefined,
+              }),
+            });
+
+            if (checkout.free_activated) {
+              await subStatusQuery.refetch();
+              notify('Plan activated! Refreshing portal...');
+              window.location.reload();
+              return;
+            }
+
+            if (!checkout.payment_session_id || !checkout.order_id) {
+              throw new Error('Could not initialize Cashfree checkout.');
+            }
+
+            await openCashfreeCheckout({
+              paymentSessionId: checkout.payment_session_id,
+              mode: checkout.mode ?? 'sandbox',
+            });
+
+            await apiFetch('/subscription/verify', {
+              method: 'POST',
+              roleOverride: 'BRANCH_ADMIN',
+              body: JSON.stringify({
+                order_id: checkout.order_id,
+                plan_id: planId,
+                cycle: subCycle,
+                coupon_code: appliedSubCoupon?.coupon_code || undefined,
+              }),
+            });
+
+            await subStatusQuery.refetch();
+            notify('Subscription renewed successfully! Refreshing portal...');
+            window.location.reload();
+          } catch (err) {
+            notify(err instanceof Error ? err.message : 'Subscription payment failed or was cancelled.');
+          } finally {
+            setPayingPlanId(null);
+          }
+        };
+
+        return (
+          <div className="space-y-6">
+            <div className="flex flex-wrap items-center justify-between gap-3">
+              <div>
+                <h1 className="google-sans-flex text-2xl font-normal">Subscription & Plan</h1>
+                <p className="mt-1 text-xs text-gemini-muted">
+                  Upgrade or renew your school plan. Combined seats include Admins, Teachers & Students.
+                </p>
               </div>
-            ))}
-          </div>
-        </div>
-      )}
-
-      {tab === 'reports' && (
-        <div className="space-y-4">
-          <h1 className="google-sans-flex text-2xl font-normal">Reports</h1>
-          <div className="grid gap-3 sm:grid-cols-2">
-            {[
-              { name: 'Student Roster & Class Placement', count: `${studentsList.length} rows` },
-              { name: 'Tuition & Invoice Summary', count: `${invoices.length} rows` },
-              { name: 'Staff Attendance & Credentials', count: `${staffList.length} rows` },
-              { name: 'Admissions Pipeline', count: `${inquiries.length} rows` },
-            ].map((rep) => (
-              <div
-                key={rep.name}
-                className="flex items-center justify-between rounded-3xl border border-gemini-border bg-gemini-surfaceAlt p-5"
-              >
-                <div>
-                  <div className="font-medium">{rep.name}</div>
-                  <div className="mt-1 text-xs text-gemini-muted">{rep.count}</div>
+              {current && (
+                <div className="flex flex-wrap items-center gap-2 rounded-2xl border border-gemini-border bg-gemini-surfaceAlt px-4 py-2 text-xs">
+                  <span className="font-medium text-gemini-text">
+                    {current.plan_name || `Up to ${current.seat_limit} Users`}
+                  </span>
+                  <span className="font-mono text-gemini-muted">
+                    ({current.seats_used}/{current.seat_limit} seats)
+                  </span>
+                  <span
+                    className={`rounded-full px-2.5 py-0.5 text-[11px] font-medium ${
+                      current.read_only
+                        ? 'bg-red-500/15 text-red-700 dark:text-red-300'
+                        : 'bg-emerald-500/15 text-emerald-700 dark:text-emerald-300'
+                    }`}
+                  >
+                    {current.read_only ? 'Expired · Read-Only' : 'Active'}
+                  </span>
                 </div>
-                <button
-                  type="button"
-                  onClick={() => notify(`Exported ${rep.name}.`)}
-                  className="rounded-full bg-gemini-pill px-4 py-1.5 text-xs font-medium text-gemini-pillText"
-                >
-                  Export CSV
-                </button>
-              </div>
-            ))}
-          </div>
-        </div>
-      )}
-
-      {tab === 'custom-reports' && (
-        <div className="space-y-4">
-          <div className="flex flex-wrap items-center justify-between gap-3">
-            <div>
-              <h1 className="google-sans-flex text-2xl font-normal">Custom Reports</h1>
-              <p className="mt-1 text-sm text-gemini-muted">
-                Choose columns to preview and export school data.
-              </p>
+              )}
             </div>
-            <button
-              type="button"
-              onClick={() => notify(`Generated custom report with ${customCols.length} columns.`)}
-              className="rounded-full bg-gemini-pill px-5 py-2 text-sm font-medium text-gemini-pillText"
-            >
-              Run Report
-            </button>
-          </div>
-          <div className="flex flex-wrap gap-2">
-            {['Student Name', 'Student Code', 'Room', 'Parents', 'Status'].map((col) => {
-              const active = customCols.includes(col);
-              return (
-                <button
-                  key={col}
-                  type="button"
-                  onClick={() =>
-                    setCustomCols((prev) =>
-                      prev.includes(col) ? prev.filter((c) => c !== col) : [...prev, col],
-                    )
-                  }
-                  className={`rounded-full px-3.5 py-1.5 text-xs font-medium transition ${
-                    active
-                      ? 'bg-gemini-pill text-gemini-pillText'
-                      : 'border border-gemini-border bg-gemini-surface text-gemini-muted'
-                  }`}
-                >
-                  {col}
-                </button>
-              );
-            })}
-          </div>
-          <div className="overflow-hidden rounded-3xl border border-gemini-border bg-gemini-surfaceAlt">
-            <table className="w-full text-left text-sm">
-              <thead className="border-b border-gemini-border bg-gemini-surface text-xs text-gemini-muted">
-                <tr>
-                  {customCols.map((c) => (
-                    <th key={c} className="px-4 py-3 font-medium">
-                      {c}
-                    </th>
-                  ))}
-                </tr>
-              </thead>
-              <tbody className="divide-y divide-gemini-border">
-                {studentsList.slice(0, 10).map((s) => (
-                  <tr key={s.id}>
-                    {customCols.map((c) => (
-                      <td key={c} className="px-4 py-2.5">
-                        {c === 'Student Name' && `${s.first_name} ${s.last_name}`}
-                        {c === 'Student Code' && (s.student_code ?? '—')}
-                        {c === 'Room' && (s.room?.name ?? 'Unassigned')}
-                        {c === 'Parents' && s.guardian_count}
-                        {c === 'Status' && s.status}
-                      </td>
-                    ))}
-                  </tr>
+
+            {/* Cycle Selector & Coupon Input */}
+            <div className="flex flex-wrap items-center justify-between gap-3 rounded-3xl border border-gemini-border bg-gemini-surfaceAlt p-4">
+              <div className="flex flex-wrap items-center gap-2">
+                {(
+                  [
+                    { id: 'MONTHLY', label: 'Monthly' },
+                    { id: 'SIX_MONTH', label: '6 Months' },
+                    { id: 'YEARLY', label: 'Yearly' },
+                  ] as const
+                ).map((c) => (
+                  <button
+                    key={c.id}
+                    type="button"
+                    onClick={() => setSubCycle(c.id)}
+                    className={`rounded-full px-4 py-1.5 text-xs font-medium transition ${
+                      subCycle === c.id
+                        ? 'bg-gemini-pill text-gemini-pillText'
+                        : 'bg-gemini-surface text-gemini-text hover:bg-gemini-hover'
+                    }`}
+                  >
+                    {c.label}
+                  </button>
                 ))}
-              </tbody>
-            </table>
+              </div>
+
+              <div className="flex items-center gap-2">
+                <input
+                  placeholder="Coupon Code"
+                  value={subCouponCode}
+                  onChange={(e) => setSubCouponCode(e.target.value.toUpperCase())}
+                  className="w-40 rounded-full border border-gemini-border bg-gemini-elevated px-3.5 py-1.5 font-mono text-xs uppercase focus:outline-none"
+                />
+                <button
+                  type="button"
+                  onClick={handleApplyCoupon}
+                  className="rounded-full bg-gemini-surface px-4 py-1.5 text-xs font-medium hover:bg-gemini-hover"
+                >
+                  Apply
+                </button>
+                {appliedSubCoupon && (
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setAppliedSubCoupon(null);
+                      setSubCouponCode('');
+                    }}
+                    className="text-xs text-gemini-muted hover:text-gemini-text"
+                  >
+                    Clear
+                  </button>
+                )}
+              </div>
+            </div>
+
+            {/* Pricing Cards */}
+            <div className="grid gap-4 md:grid-cols-2 lg:grid-cols-3">
+              {plans.map((p) => {
+                const rawPrice =
+                  subCycle === 'MONTHLY'
+                    ? p.monthly_price_inr
+                    : subCycle === 'SIX_MONTH'
+                      ? p.six_month_price_inr
+                      : p.yearly_price_inr;
+                const discount = appliedSubCoupon
+                  ? appliedSubCoupon.discount_type === 'PERCENT'
+                    ? Math.round((rawPrice * Math.min(100, appliedSubCoupon.discount_value)) / 100)
+                    : Math.min(rawPrice, appliedSubCoupon.discount_value)
+                  : 0;
+                const finalPrice = Math.max(0, rawPrice - discount);
+                const isCurrent =
+                  Boolean(current?.has_plan) &&
+                  !current?.read_only &&
+                  (current?.plan_id === p.id || current?.seat_limit === p.seat_limit) &&
+                  current?.cycle === subCycle;
+
+                return (
+                  <div
+                    key={p.id}
+                    className={`flex flex-col justify-between rounded-3xl border p-6 transition ${
+                      p.badge
+                        ? 'border-gemini-primary bg-gemini-elevated shadow-sm'
+                        : 'border-gemini-border bg-gemini-surfaceAlt'
+                    }`}
+                  >
+                    <div>
+                      <div className="flex items-center justify-between gap-2">
+                        <span className="text-base font-semibold text-gemini-text">{p.name}</span>
+                        {p.badge && (
+                          <span className="rounded-full bg-gemini-pill px-2.5 py-0.5 text-[10px] font-semibold uppercase text-gemini-pillText">
+                            {p.badge}
+                          </span>
+                        )}
+                      </div>
+
+                      {p.description && (
+                        <p className="mt-1.5 text-xs text-gemini-muted">{p.description}</p>
+                      )}
+
+                      <button
+                        type="button"
+                        disabled={isCurrent || payingPlanId === p.id}
+                        onClick={() => handlePayPlan(p.id)}
+                        className={`mt-4 w-full rounded-full py-2.5 text-xs font-medium transition ${
+                          isCurrent
+                            ? 'border border-gemini-border bg-gemini-surface text-gemini-muted cursor-default'
+                            : 'bg-gemini-pill text-gemini-pillText hover:opacity-90 disabled:opacity-50'
+                        }`}
+                      >
+                        {payingPlanId === p.id
+                          ? 'Processing...'
+                          : isCurrent
+                            ? 'Your current plan'
+                            : current?.read_only
+                              ? 'Renew Plan'
+                              : finalPrice === 0
+                                ? 'Activate Free Offer'
+                                : 'Upgrade'}
+                      </button>
+
+                      <div className="mt-4 flex items-baseline gap-2">
+                        {discount > 0 && (
+                          <span className="font-mono text-base text-gemini-muted line-through">
+                            ₹{rawPrice.toLocaleString('en-IN')}
+                          </span>
+                        )}
+                        <span className="font-mono text-2xl font-bold text-gemini-text">
+                          ₹{finalPrice.toLocaleString('en-IN')}
+                        </span>
+                        <span className="text-xs text-gemini-muted">/ {cycleSuffix[subCycle]}</span>
+                      </div>
+
+                      <div className="mt-4 space-y-2 border-t border-gemini-border pt-4">
+                        {p.features.map((feat, idx) => (
+                          <div key={idx} className="flex items-start gap-2 text-xs text-gemini-text">
+                            <Icon name="check_circle" size={15} className="mt-0.5 shrink-0 text-gemini-primary" />
+                            <span>{feat}</span>
+                          </div>
+                        ))}
+                      </div>
+                    </div>
+                  </div>
+                );
+              })}
+            </div>
           </div>
-        </div>
-      )}
+        );
+      })()}
+
+      {tab === 'export' && (() => {
+        const schoolLabel = settingsQuery.data?.school_name || 'School';
+        const dateLabel = new Date().toLocaleDateString('en-IN');
+
+        const parentRows = studentsList.flatMap((s) =>
+          s.parents.map((p) => ({
+            parentName: p.full_name,
+            relation: formatLabel(p.relation),
+            studentName: `${s.first_name} ${s.last_name}`,
+            contact: p.phone || p.email || '—',
+          })),
+        );
+
+        const exportStudentsPdf = () => {
+          downloadTablePdf({
+            title: `${schoolLabel} - Students List`,
+            subtitle: `Exported on ${dateLabel} | Total Students: ${studentsList.length}`,
+            headers: ['#', 'Student Name', 'Code', 'Class / Room', 'Status'],
+            rows: studentsList.map((s, idx) => [
+              String(idx + 1),
+              `${s.first_name} ${s.last_name}`,
+              s.student_code ?? '-',
+              s.room?.name ?? 'Unassigned',
+              s.status ?? 'ACTIVE',
+            ]),
+            filename: 'students-list.pdf',
+          });
+          notify('Exported Students list as PDF.');
+        };
+
+        const exportParentsPdf = () => {
+          downloadTablePdf({
+            title: `${schoolLabel} - Parents List`,
+            subtitle: `Exported on ${dateLabel} | Total Parents: ${parentRows.length}`,
+            headers: ['#', 'Parent Name', 'Relation', 'Student', 'Contact'],
+            rows: parentRows.map((p, idx) => [
+              String(idx + 1),
+              p.parentName,
+              p.relation,
+              p.studentName,
+              p.contact,
+            ]),
+            filename: 'parents-list.pdf',
+          });
+          notify('Exported Parents list as PDF.');
+        };
+
+        const exportTeachersPdf = () => {
+          downloadTablePdf({
+            title: `${schoolLabel} - Teachers List`,
+            subtitle: `Exported on ${dateLabel} | Total Teachers: ${staffList.length}`,
+            headers: ['#', 'Teacher Name', 'Role', 'Email', 'Status'],
+            rows: staffList.map((st, idx) => [
+              String(idx + 1),
+              st.full_name,
+              formatLabel(st.role),
+              st.email ?? '-',
+              st.status ?? 'ACTIVE',
+            ]),
+            filename: 'teachers-list.pdf',
+          });
+          notify('Exported Teachers list as PDF.');
+        };
+
+        const exportAllPdf = () => {
+          const combinedRows: string[][] = [
+            ...studentsList.map((s) => [
+              'Student',
+              `${s.first_name} ${s.last_name}`,
+              s.room?.name ?? 'Unassigned',
+              s.student_code ?? '-',
+            ]),
+            ...parentRows.map((p) => [
+              'Parent',
+              p.parentName,
+              `${p.relation} of ${p.studentName}`,
+              p.contact,
+            ]),
+            ...staffList.map((st) => [
+              'Teacher',
+              st.full_name,
+              formatLabel(st.role),
+              st.email ?? '-',
+            ]),
+          ];
+          downloadTablePdf({
+            title: `${schoolLabel} - School Directory`,
+            subtitle: `Exported on ${dateLabel} | Students: ${studentsList.length}, Parents: ${parentRows.length}, Teachers: ${staffList.length}`,
+            headers: ['Category', 'Name', 'Details', 'Code / Contact'],
+            rows: combinedRows,
+            filename: 'school-directory.pdf',
+          });
+          notify('Exported Students, Parents & Teachers as PDF.');
+        };
+
+        return (
+          <div className="space-y-5">
+            <div className="flex flex-wrap items-center justify-between gap-3">
+              <div>
+                <h1 className="google-sans-flex text-2xl font-normal">Export</h1>
+                <p className="mt-1 text-xs text-gemini-muted">
+                  Download Students, Parents, and Teachers directories directly as PDF.
+                </p>
+              </div>
+              <button
+                type="button"
+                onClick={exportAllPdf}
+                className="inline-flex items-center gap-2 rounded-full bg-gemini-pill px-5 py-2 text-sm font-medium text-gemini-pillText hover:opacity-90"
+              >
+                <Icon name="picture_as_pdf" size={18} />
+                <span>Export All as PDF</span>
+              </button>
+            </div>
+
+            <div className="grid gap-3 sm:grid-cols-3">
+              <div className="flex flex-col justify-between rounded-3xl border border-gemini-border bg-gemini-surfaceAlt p-5">
+                <div>
+                  <div className="flex items-center gap-2 text-sm font-medium">
+                    <Icon name="child_care" size={18} className="text-gemini-primary" />
+                    <span>Students</span>
+                  </div>
+                  <div className="mt-2 font-mono text-2xl font-medium">{studentsList.length}</div>
+                  <p className="mt-1 text-xs text-gemini-muted">Names, student codes, class & status</p>
+                </div>
+                <button
+                  type="button"
+                  onClick={exportStudentsPdf}
+                  className="mt-4 inline-flex w-full items-center justify-center gap-1.5 rounded-full bg-gemini-pill px-4 py-2 text-xs font-medium text-gemini-pillText hover:opacity-90"
+                >
+                  <Icon name="picture_as_pdf" size={15} />
+                  <span>Export PDF</span>
+                </button>
+              </div>
+
+              <div className="flex flex-col justify-between rounded-3xl border border-gemini-border bg-gemini-surfaceAlt p-5">
+                <div>
+                  <div className="flex items-center gap-2 text-sm font-medium">
+                    <Icon name="family_restroom" size={18} className="text-gemini-primary" />
+                    <span>Parents</span>
+                  </div>
+                  <div className="mt-2 font-mono text-2xl font-medium">{parentRows.length}</div>
+                  <p className="mt-1 text-xs text-gemini-muted">Parent names, relation, student & contact</p>
+                </div>
+                <button
+                  type="button"
+                  onClick={exportParentsPdf}
+                  className="mt-4 inline-flex w-full items-center justify-center gap-1.5 rounded-full bg-gemini-pill px-4 py-2 text-xs font-medium text-gemini-pillText hover:opacity-90"
+                >
+                  <Icon name="picture_as_pdf" size={15} />
+                  <span>Export PDF</span>
+                </button>
+              </div>
+
+              <div className="flex flex-col justify-between rounded-3xl border border-gemini-border bg-gemini-surfaceAlt p-5">
+                <div>
+                  <div className="flex items-center gap-2 text-sm font-medium">
+                    <Icon name="badge" size={18} className="text-gemini-primary" />
+                    <span>Teachers</span>
+                  </div>
+                  <div className="mt-2 font-mono text-2xl font-medium">{staffList.length}</div>
+                  <p className="mt-1 text-xs text-gemini-muted">Teacher names, role, email & status</p>
+                </div>
+                <button
+                  type="button"
+                  onClick={exportTeachersPdf}
+                  className="mt-4 inline-flex w-full items-center justify-center gap-1.5 rounded-full bg-gemini-pill px-4 py-2 text-xs font-medium text-gemini-pillText hover:opacity-90"
+                >
+                  <Icon name="picture_as_pdf" size={15} />
+                  <span>Export PDF</span>
+                </button>
+              </div>
+            </div>
+
+            <div className="space-y-3">
+              <div className="flex flex-wrap items-center gap-2">
+                {(
+                  [
+                    { id: 'students', label: `Students (${studentsList.length})` },
+                    { id: 'parents', label: `Parents (${parentRows.length})` },
+                    { id: 'teachers', label: `Teachers (${staffList.length})` },
+                  ] as const
+                ).map((item) => (
+                  <button
+                    key={item.id}
+                    type="button"
+                    onClick={() => setExportPreview(item.id)}
+                    className={`rounded-full px-4 py-1.5 text-xs font-medium transition ${
+                      exportPreview === item.id
+                        ? 'bg-gemini-pill text-gemini-pillText'
+                        : 'border border-gemini-border bg-gemini-surface text-gemini-muted hover:bg-gemini-hover'
+                    }`}
+                  >
+                    {item.label}
+                  </button>
+                ))}
+              </div>
+
+              <div className="overflow-hidden rounded-3xl border border-gemini-border bg-gemini-surfaceAlt">
+                {exportPreview === 'students' && (
+                  <table className="w-full text-left text-sm">
+                    <thead className="border-b border-gemini-border bg-gemini-surface text-xs text-gemini-muted">
+                      <tr>
+                        <th className="px-4 py-3 font-medium">Student Name</th>
+                        <th className="px-4 py-3 font-medium">Code</th>
+                        <th className="px-4 py-3 font-medium">Class</th>
+                        <th className="px-4 py-3 font-medium">Status</th>
+                      </tr>
+                    </thead>
+                    <tbody className="divide-y divide-gemini-border">
+                      {studentsList.map((s) => (
+                        <tr key={s.id}>
+                          <td className="px-4 py-2.5 font-medium">{s.first_name} {s.last_name}</td>
+                          <td className="px-4 py-2.5 font-mono text-xs text-gemini-primary">{s.student_code ?? '—'}</td>
+                          <td className="px-4 py-2.5 text-xs">{s.room?.name ?? 'Unassigned'}</td>
+                          <td className="px-4 py-2.5 text-xs">{s.status}</td>
+                        </tr>
+                      ))}
+                      {studentsList.length === 0 && (
+                        <tr>
+                          <td colSpan={4} className="px-4 py-6 text-center text-xs text-gemini-muted">
+                            No students found.
+                          </td>
+                        </tr>
+                      )}
+                    </tbody>
+                  </table>
+                )}
+
+                {exportPreview === 'parents' && (
+                  <table className="w-full text-left text-sm">
+                    <thead className="border-b border-gemini-border bg-gemini-surface text-xs text-gemini-muted">
+                      <tr>
+                        <th className="px-4 py-3 font-medium">Parent Name</th>
+                        <th className="px-4 py-3 font-medium">Relation</th>
+                        <th className="px-4 py-3 font-medium">Student</th>
+                        <th className="px-4 py-3 font-medium">Contact</th>
+                      </tr>
+                    </thead>
+                    <tbody className="divide-y divide-gemini-border">
+                      {parentRows.map((p, idx) => (
+                        <tr key={`${p.parentName}-${p.studentName}-${idx}`}>
+                          <td className="px-4 py-2.5 font-medium">{p.parentName}</td>
+                          <td className="px-4 py-2.5 text-xs">{p.relation}</td>
+                          <td className="px-4 py-2.5 text-xs">{p.studentName}</td>
+                          <td className="px-4 py-2.5 text-xs text-gemini-muted">{p.contact}</td>
+                        </tr>
+                      ))}
+                      {parentRows.length === 0 && (
+                        <tr>
+                          <td colSpan={4} className="px-4 py-6 text-center text-xs text-gemini-muted">
+                            No parents found.
+                          </td>
+                        </tr>
+                      )}
+                    </tbody>
+                  </table>
+                )}
+
+                {exportPreview === 'teachers' && (
+                  <table className="w-full text-left text-sm">
+                    <thead className="border-b border-gemini-border bg-gemini-surface text-xs text-gemini-muted">
+                      <tr>
+                        <th className="px-4 py-3 font-medium">Teacher Name</th>
+                        <th className="px-4 py-3 font-medium">Role</th>
+                        <th className="px-4 py-3 font-medium">Email</th>
+                        <th className="px-4 py-3 font-medium">Status</th>
+                      </tr>
+                    </thead>
+                    <tbody className="divide-y divide-gemini-border">
+                      {staffList.map((st) => (
+                        <tr key={st.id}>
+                          <td className="px-4 py-2.5 font-medium">{st.full_name}</td>
+                          <td className="px-4 py-2.5 text-xs">{formatLabel(st.role)}</td>
+                          <td className="px-4 py-2.5 text-xs text-gemini-muted">{st.email ?? '—'}</td>
+                          <td className="px-4 py-2.5 text-xs">{st.status ?? 'ACTIVE'}</td>
+                        </tr>
+                      ))}
+                      {staffList.length === 0 && (
+                        <tr>
+                          <td colSpan={4} className="px-4 py-6 text-center text-xs text-gemini-muted">
+                            No teachers found.
+                          </td>
+                        </tr>
+                      )}
+                    </tbody>
+                  </table>
+                )}
+              </div>
+            </div>
+          </div>
+        );
+      })()}
 
         </>
+      )}
+
+      {/* Modal: Enter Parent Portal (Choose Father / Mother) */}
+      {enterParentModal && (
+        <div
+          className="fixed inset-0 z-50 flex items-center justify-center bg-black/40 p-4"
+          onClick={() => !enteringParentId && setEnterParentModal(null)}
+        >
+          <div
+            className="w-full max-w-md rounded-4xl bg-gemini-elevated p-6 shadow-xl"
+            onClick={(e) => e.stopPropagation()}
+          >
+            <div className="flex items-start justify-between gap-3">
+              <div>
+                <h3 className="text-lg font-medium text-gemini-text">Enter Parent Portal</h3>
+                <p className="mt-1 text-xs text-gemini-muted">
+                  Choose who to enter as (Father / Mother / Guardian) for{' '}
+                  <strong className="text-gemini-text">{enterParentModal.studentName}</strong>.
+                </p>
+              </div>
+              <button
+                type="button"
+                disabled={Boolean(enteringParentId)}
+                onClick={() => setEnterParentModal(null)}
+                className="flex h-9 w-9 items-center justify-center rounded-full bg-gemini-surface"
+              >
+                <Icon name="close" size={18} />
+              </button>
+            </div>
+
+            <div className="mt-4 space-y-2">
+              {enterParentModal.parents.map((p) => (
+                <button
+                  key={p.guardianship_id}
+                  type="button"
+                  disabled={Boolean(enteringParentId)}
+                  onClick={() =>
+                    void handleEnterParentDashboard(enterParentModal.studentId, p.guardianship_id)
+                  }
+                  className="flex w-full items-center justify-between gap-3 rounded-2xl border border-gemini-border bg-gemini-surfaceAlt px-4 py-3 text-left transition hover:border-gemini-primary hover:bg-gemini-hover disabled:opacity-50"
+                >
+                  <div className="min-w-0">
+                    <div className="flex items-center gap-2">
+                      <span className="text-sm font-medium text-gemini-text">{p.full_name}</span>
+                      <span className="rounded-full bg-gemini-pill px-2.5 py-0.5 text-[11px] font-medium text-gemini-pillText">
+                        {formatLabel(p.relation)}
+                      </span>
+                    </div>
+                    <div className="mt-0.5 truncate text-xs text-gemini-muted">
+                      {[p.email, p.phone].filter(Boolean).join(' · ') || 'No contact info'}
+                    </div>
+                  </div>
+                  <span className="inline-flex shrink-0 items-center gap-1 text-xs font-medium text-gemini-primary">
+                    <Icon name="login" size={15} />
+                    <span>
+                      {enteringParentId === p.guardianship_id ? 'Entering...' : 'Enter'}
+                    </span>
+                  </span>
+                </button>
+              ))}
+            </div>
+
+            <div className="mt-5 flex justify-end">
+              <button
+                type="button"
+                disabled={Boolean(enteringParentId)}
+                onClick={() => setEnterParentModal(null)}
+                className="rounded-full bg-gemini-surface px-4 py-2 text-xs font-medium hover:bg-gemini-hover"
+              >
+                Cancel
+              </button>
+            </div>
+          </div>
+        </div>
+      )}
+
+      {/* Modal: Edit / Discount Invoice */}
+      {editInvoiceModal && (
+        <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/40 p-4">
+          <form
+            onSubmit={async (e) => {
+              e.preventDefault();
+              setSavingInvoiceEdit(true);
+              try {
+                const newTotalMinor = Math.max(0, Math.round(Number(editInvoiceModal.newAmountInr) * 100));
+                await apiFetch(`/billing/invoices/${editInvoiceModal.id}`, {
+                  method: 'PATCH',
+                  roleOverride: 'BRANCH_ADMIN',
+                  body: JSON.stringify({
+                    total_minor: newTotalMinor,
+                    discount_reason: editInvoiceModal.discountReason.trim() || undefined,
+                  }),
+                });
+                await invoicesQuery.refetch();
+                setEditInvoiceModal(null);
+                notify(`Updated invoice amount for ${editInvoiceModal.studentLabel}.`);
+              } catch (err) {
+                notify(err instanceof Error ? err.message : 'Could not update invoice amount.');
+              } finally {
+                setSavingInvoiceEdit(false);
+              }
+            }}
+            className="w-full max-w-md rounded-4xl bg-gemini-elevated p-6 shadow-xl"
+          >
+            <div className="flex items-center justify-between">
+              <h3 className="text-lg font-medium">Edit / Discount Invoice</h3>
+              <button
+                type="button"
+                disabled={savingInvoiceEdit}
+                onClick={() => setEditInvoiceModal(null)}
+                className="flex h-9 w-9 items-center justify-center rounded-full bg-gemini-surface"
+              >
+                <Icon name="close" size={18} />
+              </button>
+            </div>
+            <p className="mt-1 text-xs text-gemini-muted">
+              Student: <strong className="text-gemini-text">{editInvoiceModal.studentLabel}</strong>
+              {editInvoiceModal.paidInr > 0
+                ? ` · Already Paid: ₹${editInvoiceModal.paidInr.toLocaleString('en-IN')}`
+                : ''}
+            </p>
+            <div className="mt-4 space-y-3">
+              <div>
+                <label className="mb-1 block text-xs text-gemini-muted">
+                  New Total Invoice Amount (₹)
+                </label>
+                <input
+                  required
+                  type="number"
+                  min={editInvoiceModal.paidInr}
+                  value={editInvoiceModal.newAmountInr}
+                  onChange={(e) =>
+                    setEditInvoiceModal({ ...editInvoiceModal, newAmountInr: e.target.value })
+                  }
+                  className="w-full rounded-2xl border border-gemini-border bg-gemini-surfaceAlt px-4 py-2.5 font-mono text-sm focus:outline-none"
+                />
+                <div className="mt-2 flex flex-wrap gap-1.5">
+                  {[10, 20, 50].map((pct) => (
+                    <button
+                      key={pct}
+                      type="button"
+                      onClick={() => {
+                        const discounted = Math.max(
+                          editInvoiceModal.paidInr,
+                          Math.round(editInvoiceModal.currentTotalInr * (1 - pct / 100)),
+                        );
+                        setEditInvoiceModal({
+                          ...editInvoiceModal,
+                          newAmountInr: String(discounted),
+                          discountReason: `${pct}% Fee Discount`,
+                        });
+                      }}
+                      className="rounded-full border border-gemini-border bg-gemini-surface px-2.5 py-1 text-[11px] font-medium hover:bg-gemini-hover"
+                    >
+                      -{pct}% Discount
+                    </button>
+                  ))}
+                </div>
+              </div>
+              <div>
+                <label className="mb-1 block text-xs text-gemini-muted">
+                  Discount / Adjustment Reason (Optional)
+                </label>
+                <input
+                  placeholder="e.g. Sibling discount, Scholarship"
+                  value={editInvoiceModal.discountReason}
+                  onChange={(e) =>
+                    setEditInvoiceModal({ ...editInvoiceModal, discountReason: e.target.value })
+                  }
+                  className="w-full rounded-2xl border border-gemini-border bg-gemini-surfaceAlt px-4 py-2.5 text-sm focus:outline-none"
+                />
+              </div>
+            </div>
+            <div className="mt-5 flex gap-2">
+              <button
+                type="button"
+                disabled={savingInvoiceEdit}
+                onClick={() => setEditInvoiceModal(null)}
+                className="flex-1 rounded-full bg-gemini-surface py-2.5 text-sm font-medium"
+              >
+                Cancel
+              </button>
+              <button
+                type="submit"
+                disabled={savingInvoiceEdit}
+                className="flex-1 rounded-full bg-gemini-pill py-2.5 text-sm font-medium text-gemini-pillText disabled:opacity-50"
+              >
+                {savingInvoiceEdit ? 'Saving...' : 'Save Amount'}
+              </button>
+            </div>
+          </form>
+        </div>
+      )}
+
+      {/* Modal: Collect Fee Payment */}
+      {collectModal && (
+        <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/40 p-4">
+          <form
+            onSubmit={async (e) => {
+              e.preventDefault();
+              const amountMinor = Math.max(100, Math.round(Number(collectModal.amountInr) * 100));
+              setPayingInvoiceId(collectModal.id);
+              try {
+                await apiFetch(`/billing/invoices/${collectModal.id}/collect`, {
+                  method: 'POST',
+                  roleOverride: 'BRANCH_ADMIN',
+                  body: JSON.stringify({
+                    amount_minor: amountMinor,
+                    method: collectModal.method,
+                  }),
+                });
+                await invoicesQuery.refetch();
+                notify(
+                  `Collected ₹${Number(collectModal.amountInr).toLocaleString('en-IN')} (${collectModal.method}) from ${collectModal.studentLabel}.`,
+                );
+                setCollectModal(null);
+              } catch (err) {
+                notify(err instanceof Error ? err.message : 'Could not record fee payment.');
+              } finally {
+                setPayingInvoiceId(null);
+              }
+            }}
+            className="w-full max-w-md rounded-4xl bg-gemini-elevated p-6 shadow-xl"
+          >
+            <div className="flex items-center justify-between">
+              <h3 className="text-lg font-medium">Collect Payment</h3>
+              <button
+                type="button"
+                onClick={() => setCollectModal(null)}
+                className="flex h-9 w-9 items-center justify-center rounded-full bg-gemini-surface"
+              >
+                <Icon name="close" size={18} />
+              </button>
+            </div>
+            <p className="mt-1 text-xs text-gemini-muted">
+              Student: <strong className="text-gemini-text">{collectModal.studentLabel}</strong> · Pending Due: ₹
+              {collectModal.dueInr.toLocaleString('en-IN')}
+            </p>
+            <div className="mt-4 space-y-3">
+              <div>
+                <label className="mb-1 block text-xs text-gemini-muted">Amount to Collect (₹)</label>
+                <input
+                  required
+                  type="number"
+                  min={1}
+                  max={collectModal.dueInr}
+                  value={collectModal.amountInr}
+                  onChange={(e) => setCollectModal({ ...collectModal, amountInr: e.target.value })}
+                  className="w-full rounded-2xl border border-gemini-border bg-gemini-surfaceAlt px-4 py-2.5 font-mono text-sm focus:outline-none"
+                />
+              </div>
+              <div>
+                <label className="mb-1 block text-xs text-gemini-muted">Payment Method</label>
+                <select
+                  value={collectModal.method}
+                  onChange={(e) =>
+                    setCollectModal({
+                      ...collectModal,
+                      method: e.target.value as 'CASH' | 'UPI' | 'BANK_TRANSFER' | 'CARD',
+                    })
+                  }
+                  className="w-full rounded-2xl border border-gemini-border bg-gemini-surfaceAlt px-4 py-2.5 text-sm focus:outline-none"
+                >
+                  <option value="CASH">Cash</option>
+                  <option value="UPI">UPI</option>
+                  <option value="BANK_TRANSFER">Bank Transfer</option>
+                  <option value="CARD">Card</option>
+                </select>
+              </div>
+            </div>
+            <div className="mt-5 flex gap-2">
+              <button
+                type="button"
+                onClick={() => setCollectModal(null)}
+                className="flex-1 rounded-full bg-gemini-surface py-2.5 text-sm font-medium"
+              >
+                Cancel
+              </button>
+              <button
+                type="submit"
+                disabled={payingInvoiceId === collectModal.id}
+                className="flex-1 rounded-full bg-gemini-pill py-2.5 text-sm font-medium text-gemini-pillText disabled:opacity-50"
+              >
+                {payingInvoiceId === collectModal.id ? 'Recording...' : 'Record Payment'}
+              </button>
+            </div>
+          </form>
+        </div>
+      )}
+
+      {/* Modal: Delete Teacher Confirmation */}
+      {deleteStaffModal && (
+        <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/40 p-4">
+          <div className="w-full max-w-md rounded-4xl bg-gemini-elevated p-6 shadow-xl">
+            <div className="flex items-center justify-between">
+              <div className="flex items-center gap-2.5">
+                <span className="flex h-9 w-9 items-center justify-center rounded-full bg-red-500/15 text-red-600 dark:text-red-400">
+                  <Icon name="delete" size={18} />
+                </span>
+                <h3 className="text-lg font-medium">Delete Teacher?</h3>
+              </div>
+              <button
+                type="button"
+                disabled={deletingStaff}
+                onClick={() => setDeleteStaffModal(null)}
+                className="flex h-9 w-9 items-center justify-center rounded-full bg-gemini-surface"
+              >
+                <Icon name="close" size={18} />
+              </button>
+            </div>
+            <p className="mt-3 text-sm text-gemini-muted">
+              Are you sure you want to permanently remove{' '}
+              <span className="font-medium text-gemini-text">{deleteStaffModal.full_name}</span>
+              {deleteStaffModal.email ? ` (${deleteStaffModal.email})` : ''}? They will lose access to this school branch.
+            </p>
+            <div className="mt-5 flex gap-2">
+              <button
+                type="button"
+                disabled={deletingStaff}
+                onClick={() => setDeleteStaffModal(null)}
+                className="flex-1 rounded-full bg-gemini-surface py-2.5 text-sm font-medium"
+              >
+                Cancel
+              </button>
+              <button
+                type="button"
+                disabled={deletingStaff}
+                onClick={handleConfirmDeleteStaff}
+                className="flex-1 rounded-full bg-red-600 py-2.5 text-sm font-medium text-white hover:bg-red-700 disabled:opacity-50"
+              >
+                {deletingStaff ? 'Deleting...' : 'Delete Teacher'}
+              </button>
+            </div>
+          </div>
+        </div>
+      )}
+
+      {/* Modal: Delete Student Confirmation */}
+      {deleteStudentModal && (
+        <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/40 p-4">
+          <div className="w-full max-w-md rounded-4xl bg-gemini-elevated p-6 shadow-xl">
+            <div className="flex items-center justify-between">
+              <div className="flex items-center gap-2.5">
+                <span className="flex h-9 w-9 items-center justify-center rounded-full bg-red-500/15 text-red-600 dark:text-red-400">
+                  <Icon name="delete" size={18} />
+                </span>
+                <h3 className="text-lg font-medium">Delete Student?</h3>
+              </div>
+              <button
+                type="button"
+                disabled={deletingStudent}
+                onClick={() => setDeleteStudentModal(null)}
+                className="flex h-9 w-9 items-center justify-center rounded-full bg-gemini-surface"
+              >
+                <Icon name="close" size={18} />
+              </button>
+            </div>
+            <p className="mt-3 text-sm text-gemini-muted">
+              Are you sure you want to permanently delete{' '}
+              <span className="font-medium text-gemini-text">
+                {deleteStudentModal.first_name} {deleteStudentModal.last_name}
+              </span>
+              {deleteStudentModal.student_code ? (
+                <span className="ml-1 font-mono text-xs text-gemini-primary">
+                  ({deleteStudentModal.student_code})
+                </span>
+              ) : null}
+              ? This removes their room assignments, guardianships, and attendance records. If they have recorded payments, suspend or deactivate them instead.
+            </p>
+            <div className="mt-5 flex gap-2">
+              <button
+                type="button"
+                disabled={deletingStudent}
+                onClick={() => setDeleteStudentModal(null)}
+                className="flex-1 rounded-full bg-gemini-surface py-2.5 text-sm font-medium"
+              >
+                Cancel
+              </button>
+              <button
+                type="button"
+                disabled={deletingStudent}
+                onClick={handleConfirmDeleteStudent}
+                className="flex-1 rounded-full bg-red-600 py-2.5 text-sm font-medium text-white hover:bg-red-700 disabled:opacity-50"
+              >
+                {deletingStudent ? 'Deleting...' : 'Delete Student'}
+              </button>
+            </div>
+          </div>
+        </div>
       )}
 
       {/* Modal: Add Student */}
@@ -5706,10 +7162,11 @@ export default function AdminPortalPage() {
               />
               <input
                 required
-                type="email"
-                placeholder="Parent Email"
-                value={inqForm.parent_email}
-                onChange={(e) => setInqForm({ ...inqForm, parent_email: e.target.value })}
+                type="tel"
+                minLength={6}
+                placeholder="Phone Number"
+                value={inqForm.parent_phone}
+                onChange={(e) => setInqForm({ ...inqForm, parent_phone: e.target.value })}
                 className="w-full rounded-2xl border border-gemini-border bg-gemini-surfaceAlt px-4 py-2.5 text-sm focus:outline-none"
               />
               <input
@@ -5717,6 +7174,13 @@ export default function AdminPortalPage() {
                 placeholder="Child Name"
                 value={inqForm.student_name}
                 onChange={(e) => setInqForm({ ...inqForm, student_name: e.target.value })}
+                className="w-full rounded-2xl border border-gemini-border bg-gemini-surfaceAlt px-4 py-2.5 text-sm focus:outline-none"
+              />
+              <textarea
+                rows={3}
+                placeholder="Description (Optional)"
+                value={inqForm.description}
+                onChange={(e) => setInqForm({ ...inqForm, description: e.target.value })}
                 className="w-full rounded-2xl border border-gemini-border bg-gemini-surfaceAlt px-4 py-2.5 text-sm focus:outline-none"
               />
               <label className="flex items-center gap-2 text-sm">
@@ -5866,7 +7330,6 @@ export default function AdminPortalPage() {
                 className="w-full rounded-2xl border border-gemini-border bg-gemini-surfaceAlt px-4 py-2.5 text-sm focus:outline-none"
               >
                 <option value="TEACHER">Teacher</option>
-                <option value="STAFF">Staff</option>
                 <option value="BRANCH_ADMIN">Branch Admin</option>
                 <option value="ACCOUNTANT">Accountant</option>
               </select>
@@ -6000,7 +7463,6 @@ export default function AdminPortalPage() {
                   className="w-full rounded-2xl border border-gemini-border bg-gemini-surfaceAlt px-4 py-2.5 text-sm focus:outline-none"
                 >
                   <option value="TEACHER">Teacher</option>
-                  <option value="STAFF">Staff</option>
                   <option value="BRANCH_ADMIN">Branch Admin</option>
                   <option value="ACCOUNTANT">Accountant</option>
                 </select>

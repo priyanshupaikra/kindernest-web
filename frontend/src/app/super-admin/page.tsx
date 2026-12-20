@@ -63,8 +63,8 @@ const StaffChatInbox = dynamic(
   },
 );
 
-type SuperTab = 'overview' | 'schools' | 'messages' | 'broadcast' | 'profile';
-type SuperModal = null | 'onboard' | 'branch' | 'user';
+type SuperTab = 'overview' | 'schools' | 'subscriptions' | 'messages' | 'broadcast' | 'profile';
+type SuperModal = null | 'onboard' | 'branch' | 'user' | 'assign-plan' | 'coupon' | 'plan';
 
 function generateAdminPassword(): string {
   const upper = 'ABCDEFGHIJKLMNOPQRSTUVWXYZ';
@@ -128,6 +128,19 @@ interface UserItem {
 export default function SuperAdminPage() {
   const queryClient = useQueryClient();
   const router = useRouter();
+  const [authChecked, setAuthChecked] = useState(false);
+  const [authorized, setAuthorized] = useState(false);
+
+  useEffect(() => {
+    const s = getSession();
+    const isSuperAdmin = Boolean(s.token) && s.role === 'HQ_SUPER_ADMIN';
+    setAuthorized(isSuperAdmin);
+    setAuthChecked(true);
+    if (!isSuperAdmin) {
+      router.replace('/login');
+    }
+  }, [router]);
+
   const [enteringSchoolId, setEnteringSchoolId] = useState<string | null>(null);
   const [copiedCode, setCopiedCode] = useState<string | null>(null);
 
@@ -141,7 +154,7 @@ export default function SuperAdminPage() {
   const [tab, setTab] = useState<SuperTab>('overview');
   const [msgChannel, setMsgChannel] = useState<'parent' | 'staff'>('parent');
   const [selectedSchoolId, setSelectedSchoolId] = useState<string | null>(null);
-  const [schoolDetailTab, setSchoolDetailTab] = useState<'rooms' | 'students' | 'parents' | 'staff' | 'invoices'>('rooms');
+  const [schoolDetailTab, setSchoolDetailTab] = useState<'rooms' | 'students' | 'parents' | 'staff'>('rooms');
   const [selectedSuperRoomId, setSelectedSuperRoomId] = useState<string | null>(null);
   const [search, setSearch] = useState('');
   const [modal, setModal] = useState<SuperModal>(null);
@@ -199,6 +212,9 @@ export default function SuperAdminPage() {
     admin_name: '',
     admin_email: '',
     admin_password: generateAdminPassword(),
+    plan_id: '',
+    cycle: 'MONTHLY' as 'MONTHLY' | 'SIX_MONTH' | 'YEARLY',
+    coupon_code: '',
   });
 
   const [branchTargetOrgId, setBranchTargetOrgId] = useState<string>('');
@@ -213,15 +229,92 @@ export default function SuperAdminPage() {
     pin: '',
   });
 
+  const [subPage, setSubPage] = useState<'plans' | 'catalog' | 'coupons'>('plans');
+  const [catalogPlanForm, setCatalogPlanForm] = useState({
+    id: '',
+    name: '',
+    seat_limit: '100',
+    description: '',
+    badge: '',
+    monthly_price_inr: '2999',
+    six_month_price_inr: '15999',
+    yearly_price_inr: '29999',
+    featuresText: 'Up to 100 combined users\nAttendance & Daily Reports\nFee Collect & Receipts',
+  });
+  const [savingCatalogPlan, setSavingCatalogPlan] = useState(false);
+  const [openCatalogMenuId, setOpenCatalogMenuId] = useState<string | null>(null);
+
+  useEffect(() => {
+    if (!openCatalogMenuId) return;
+    const handlePointerDown = (e: MouseEvent) => {
+      const target = e.target as HTMLElement | null;
+      if (target && !target.closest('[data-catalog-menu]')) {
+        setOpenCatalogMenuId(null);
+      }
+    };
+    const handleKeyDown = (e: KeyboardEvent) => {
+      if (e.key === 'Escape') setOpenCatalogMenuId(null);
+    };
+    document.addEventListener('mousedown', handlePointerDown);
+    document.addEventListener('keydown', handleKeyDown);
+    return () => {
+      document.removeEventListener('mousedown', handlePointerDown);
+      document.removeEventListener('keydown', handleKeyDown);
+    };
+  }, [openCatalogMenuId]);
+  const [planForm, setPlanForm] = useState({
+    organization_id: '',
+    school_name: '',
+    plan_name: 'Up to 100 Users',
+    seat_limit: '100',
+    cycle: 'MONTHLY' as 'MONTHLY' | 'SIX_MONTH' | 'YEARLY',
+    base_price_inr: '2999',
+    coupon_code: '',
+  });
+  const [assigningPlan, setAssigningPlan] = useState(false);
+
+  const [couponForm, setCouponForm] = useState({
+    id: '' as string,
+    code: '',
+    tier: 'FESTIVAL' as 'BRONZE' | 'SILVER' | 'GOLD' | 'FESTIVAL',
+    discount_type: 'PERCENT' as 'PERCENT' | 'FLAT_INR',
+    discount_value: '20',
+    valid_until: '',
+    max_uses: '',
+  });
+  const [creatingCoupon, setCreatingCoupon] = useState(false);
+  const [openCouponMenuId, setOpenCouponMenuId] = useState<string | null>(null);
+
+  useEffect(() => {
+    if (!openCouponMenuId) return;
+    const handlePointerDown = (e: MouseEvent) => {
+      const target = e.target as HTMLElement | null;
+      if (target && !target.closest('[data-coupon-menu]')) {
+        setOpenCouponMenuId(null);
+      }
+    };
+    const handleKeyDown = (e: KeyboardEvent) => {
+      if (e.key === 'Escape') setOpenCouponMenuId(null);
+    };
+    document.addEventListener('mousedown', handlePointerDown);
+    document.addEventListener('keydown', handleKeyDown);
+    return () => {
+      document.removeEventListener('mousedown', handlePointerDown);
+      document.removeEventListener('keydown', handleKeyDown);
+    };
+  }, [openCouponMenuId]);
+
   const overviewQuery = useQuery({
     queryKey: ['super-admin-overview'],
     queryFn: () => apiFetch<OverviewResponse>('/super-admin/overview', { roleOverride: 'HQ_SUPER_ADMIN' }),
+    enabled: authorized,
     retry: false,
   });
 
   const schoolsQuery = useQuery({
     queryKey: ['super-admin-schools'],
     queryFn: () => apiFetch<{ schools: SchoolItem[] }>('/super-admin/schools', { roleOverride: 'HQ_SUPER_ADMIN' }),
+    enabled: authorized,
     retry: false,
   });
 
@@ -239,7 +332,82 @@ export default function SuperAdminPage() {
         `/super-admin/school-data${selectedSchoolId ? `?orgId=${selectedSchoolId}` : ''}`,
         { roleOverride: 'HQ_SUPER_ADMIN' },
       ),
-    enabled: Boolean(selectedSchoolId),
+    enabled: authorized && Boolean(selectedSchoolId),
+    retry: false,
+  });
+
+  const subscriptionsQuery = useQuery({
+    queryKey: ['super-admin-subscriptions'],
+    queryFn: () =>
+      apiFetch<{
+        subscriptions: Array<{
+          organization_id: string;
+          school_name: string;
+          has_plan: boolean;
+          plan_active: boolean;
+          read_only: boolean;
+          status: 'ACTIVE' | 'EXPIRED' | 'SUSPENDED';
+          plan_name?: string | null;
+          seat_limit: number;
+          seats_used: number;
+          students_count: number;
+          staff_count: number;
+          cycle: 'MONTHLY' | 'SIX_MONTH' | 'YEARLY';
+          base_price_inr: number;
+          discount_inr: number;
+          final_price_inr: number;
+          coupon_code: string | null;
+          starts_at: string | null;
+          expires_at: string | null;
+        }>;
+        catalog: {
+          tiers: number[];
+          pricing: Record<number, Record<'MONTHLY' | 'SIX_MONTH' | 'YEARLY', number>>;
+        };
+      }>('/super-admin/subscriptions', { roleOverride: 'HQ_SUPER_ADMIN' }),
+    enabled: authorized,
+    retry: false,
+  });
+
+  const couponsQuery = useQuery({
+    queryKey: ['super-admin-coupons'],
+    queryFn: () =>
+      apiFetch<{
+        coupons: Array<{
+          id: string;
+          code: string;
+          tier: 'BRONZE' | 'SILVER' | 'GOLD' | 'FESTIVAL';
+          discount_type: 'PERCENT' | 'FLAT_INR';
+          discount_value: number;
+          is_active: boolean;
+          valid_until: string | null;
+          max_uses: number | null;
+          used_count: number;
+        }>;
+      }>('/super-admin/coupons', { roleOverride: 'HQ_SUPER_ADMIN' }),
+    enabled: authorized,
+    retry: false,
+  });
+
+  const plansQuery = useQuery({
+    queryKey: ['super-admin-plans'],
+    queryFn: () =>
+      apiFetch<{
+        plans: Array<{
+          id: string;
+          name: string;
+          seat_limit: number;
+          description: string;
+          badge: string | null;
+          features: string[];
+          monthly_price_inr: number;
+          six_month_price_inr: number;
+          yearly_price_inr: number;
+          is_active: boolean;
+          sort_order: number;
+        }>;
+      }>('/super-admin/plans', { roleOverride: 'HQ_SUPER_ADMIN' }),
+    enabled: authorized,
     retry: false,
   });
 
@@ -275,7 +443,12 @@ export default function SuperAdminPage() {
       await apiFetch('/super-admin/onboard', {
         method: 'POST',
         roleOverride: 'HQ_SUPER_ADMIN',
-        body: JSON.stringify(onboardForm),
+        body: JSON.stringify({
+          ...onboardForm,
+          plan_id: onboardForm.plan_id || undefined,
+          cycle: onboardForm.plan_id ? onboardForm.cycle : undefined,
+          coupon_code: onboardForm.plan_id && onboardForm.coupon_code.trim() ? onboardForm.coupon_code.trim() : undefined,
+        }),
       });
       setModal(null);
       setOnboardStep(1);
@@ -299,8 +472,12 @@ export default function SuperAdminPage() {
         admin_name: '',
         admin_email: '',
         admin_password: generateAdminPassword(),
+        plan_id: '',
+        cycle: 'MONTHLY',
+        coupon_code: '',
       });
       refreshAll();
+      queryClient.invalidateQueries({ queryKey: ['super-admin-subscriptions'] });
       setTab('schools');
       notify('ok', 'New play school onboarded and credentials generated!');
     } catch (err) {
@@ -372,10 +549,27 @@ export default function SuperAdminPage() {
   const navItems: Array<{ id: SuperTab; label: string; icon: string; count?: number }> = [
     { id: 'overview', label: 'Overview', icon: 'dashboard' },
     { id: 'schools', label: 'Play Schools', icon: 'apartment', count: schools.length },
+    { id: 'subscriptions', label: 'Subscriptions', icon: 'workspace_premium' },
     { id: 'messages', label: 'Messaging', icon: 'chat_bubble_outline' },
     { id: 'broadcast', label: 'Broadcast', icon: 'campaign' },
     { id: 'profile', label: 'Profile', icon: 'account_circle' },
   ];
+
+  if (!authChecked) {
+    return (
+      <div className="flex min-h-screen items-center justify-center bg-gemini-bg text-sm text-gemini-muted">
+        Loading...
+      </div>
+    );
+  }
+
+  if (!authorized) {
+    return (
+      <div className="flex min-h-screen items-center justify-center bg-gemini-bg text-sm text-gemini-muted">
+        Redirecting to sign in...
+      </div>
+    );
+  }
 
   return (
     <NotebookShell
@@ -720,8 +914,7 @@ export default function SuperAdminPage() {
                   },
                   { id: 'students' as const, label: 'Students', count: sData?.students.length },
                   { id: 'parents' as const, label: 'Parents', count: sData?.parents.length },
-                  { id: 'staff' as const, label: 'Staff', count: sData?.staff.length },
-                  { id: 'invoices' as const, label: 'Invoices', count: sData?.invoices.length },
+                  { id: 'staff' as const, label: 'Teachers', count: sData?.staff.length },
                 ].map((sec) => (
                   <button
                     key={sec.id}
@@ -1087,41 +1280,8 @@ export default function SuperAdminPage() {
                   {filteredStaff.length === 0 && (
                     <div className="rounded-3xl border border-gemini-border bg-gemini-surfaceAlt p-6 text-xs text-gemini-muted">
                       {q
-                        ? `No staff matching "${search}" in ${activeSchool.name}.`
-                        : `No staff members recorded for ${activeSchool.name} yet.`}
-                    </div>
-                  )}
-                </div>
-                );
-              })()}
-
-              {schoolDetailTab === 'invoices' && (() => {
-                const q = search.trim().toLowerCase();
-                const filteredInvoices = (sData?.invoices ?? []).filter(
-                  (inv) =>
-                    !q ||
-                    inv.student.toLowerCase().includes(q) ||
-                    inv.status.toLowerCase().includes(q),
-                );
-                return (
-                <div className="space-y-2">
-                  {filteredInvoices.map((inv) => (
-                    <div key={inv.id} className="flex items-center justify-between rounded-3xl border border-gemini-border bg-gemini-surfaceAlt p-4 text-sm">
-                      <div>
-                        <div className="font-medium">{inv.student}</div>
-                        <div className="text-xs text-gemini-muted">Due {new Date(inv.due_date).toLocaleDateString()}</div>
-                      </div>
-                      <div className="flex items-center gap-3">
-                        <span className="font-mono">{inv.currency} {(inv.total_minor / 100).toFixed(2)}</span>
-                        <span className="rounded-full bg-gemini-pill px-2.5 py-0.5 text-xs text-gemini-pillText">{inv.status}</span>
-                      </div>
-                    </div>
-                  ))}
-                  {filteredInvoices.length === 0 && (
-                    <div className="rounded-3xl border border-gemini-border bg-gemini-surfaceAlt p-6 text-xs text-gemini-muted">
-                      {q
-                        ? `No invoices matching "${search}" in ${activeSchool.name}.`
-                        : `No invoices recorded for ${activeSchool.name} yet.`}
+                        ? `No teachers matching "${search}" in ${activeSchool.name}.`
+                        : `No teachers recorded for ${activeSchool.name} yet.`}
                     </div>
                   )}
                 </div>
@@ -1310,6 +1470,571 @@ export default function SuperAdminPage() {
                   })}
           </div>
         </div>
+        );
+      })()}
+
+      {tab === 'subscriptions' && (() => {
+        const subs = subscriptionsQuery.data?.subscriptions ?? [];
+        const coupons = couponsQuery.data?.coupons ?? [];
+        const catalogPlans = plansQuery.data?.plans ?? [];
+        const cycleLabel: Record<'MONTHLY' | 'SIX_MONTH' | 'YEARLY', string> = {
+          MONTHLY: 'Monthly',
+          SIX_MONTH: '6 Months',
+          YEARLY: 'Yearly',
+        };
+
+        return (
+          <div className="space-y-5">
+            <div className="flex flex-wrap items-center justify-between gap-3">
+              <div>
+                <h1 className="google-sans-flex text-2xl font-normal">
+                  {subPage === 'plans'
+                    ? 'Subscriptions'
+                    : subPage === 'catalog'
+                      ? 'Plan Catalog'
+                      : 'Coupons'}
+                </h1>
+                <p className="mt-1 text-xs text-gemini-muted">
+                  {subPage === 'plans'
+                    ? 'Manage active Play School subscriptions, seat usage, and read-only status.'
+                    : subPage === 'catalog'
+                      ? 'Create and edit centralized subscription plans shown during onboarding and school upgrades.'
+                      : 'Manage discount coupons for school plans.'}
+                </p>
+              </div>
+              {subPage === 'catalog' && (
+                <button
+                  type="button"
+                  onClick={() => {
+                    setCatalogPlanForm({
+                      id: '',
+                      name: '',
+                      seat_limit: '100',
+                      description: '',
+                      badge: '',
+                      monthly_price_inr: '2999',
+                      six_month_price_inr: '15999',
+                      yearly_price_inr: '29999',
+                      featuresText:
+                        'Up to 100 combined users\nAttendance & Daily Reports\nFee Collect & Receipts',
+                    });
+                    setModal('plan');
+                  }}
+                  className="inline-flex items-center gap-1.5 rounded-full bg-gemini-pill px-4 py-2 text-sm font-medium text-gemini-pillText"
+                >
+                  <Icon name="add" size={16} />
+                  <span>+ Create Plan</span>
+                </button>
+              )}
+              {subPage === 'coupons' && (
+                <button
+                  type="button"
+                  onClick={() => {
+                    setCouponForm({
+                      id: '',
+                      code: '',
+                      tier: 'FESTIVAL',
+                      discount_type: 'PERCENT',
+                      discount_value: '20',
+                      valid_until: '',
+                      max_uses: '',
+                    });
+                    setModal('coupon');
+                  }}
+                  className="inline-flex items-center gap-1.5 rounded-full bg-gemini-pill px-4 py-2 text-sm font-medium text-gemini-pillText"
+                >
+                  <Icon name="local_offer" size={16} />
+                  <span>+ Create Coupon</span>
+                </button>
+              )}
+            </div>
+
+            {/* Sub-page Switcher: Play School Plans vs Plan Catalog vs Coupons */}
+            <div className="flex flex-wrap items-center gap-2">
+              <button
+                type="button"
+                onClick={() => setSubPage('plans')}
+                className={`inline-flex items-center gap-2 rounded-full px-4 py-2 text-xs font-medium transition ${
+                  subPage === 'plans'
+                    ? 'bg-gemini-pill text-gemini-pillText'
+                    : 'bg-gemini-surface text-gemini-text hover:bg-gemini-hover'
+                }`}
+              >
+                <Icon name="apartment" size={16} />
+                <span>Play School Plans</span>
+                <span className="font-mono text-[11px] opacity-80">{subs.length}</span>
+              </button>
+              <button
+                type="button"
+                onClick={() => setSubPage('catalog')}
+                className={`inline-flex items-center gap-2 rounded-full px-4 py-2 text-xs font-medium transition ${
+                  subPage === 'catalog'
+                    ? 'bg-gemini-pill text-gemini-pillText'
+                    : 'bg-gemini-surface text-gemini-text hover:bg-gemini-hover'
+                }`}
+              >
+                <Icon name="workspace_premium" size={16} />
+                <span>Plan Catalog</span>
+                <span className="font-mono text-[11px] opacity-80">{catalogPlans.length}</span>
+              </button>
+              <button
+                type="button"
+                onClick={() => setSubPage('coupons')}
+                className={`inline-flex items-center gap-2 rounded-full px-4 py-2 text-xs font-medium transition ${
+                  subPage === 'coupons'
+                    ? 'bg-gemini-pill text-gemini-pillText'
+                    : 'bg-gemini-surface text-gemini-text hover:bg-gemini-hover'
+                }`}
+              >
+                <Icon name="local_offer" size={16} />
+                <span>Coupons</span>
+                <span className="font-mono text-[11px] opacity-80">{coupons.length}</span>
+              </button>
+            </div>
+
+            {/* School Subscriptions Page */}
+            {subPage === 'plans' && (
+            <div className="space-y-3">
+              <div className="grid gap-3 md:grid-cols-2">
+                {subs.map((sub) => {
+                  const pct = Math.min(100, Math.round((sub.seats_used / Math.max(1, sub.seat_limit)) * 100));
+                  const schoolObj = schools.find((s) => s.id === sub.organization_id);
+                  return (
+                    <div
+                      key={sub.organization_id}
+                      className="flex flex-col justify-between gap-3 rounded-3xl border border-gemini-border bg-gemini-surfaceAlt p-5"
+                    >
+                      <div>
+                        <div className="flex flex-wrap items-center justify-between gap-2">
+                          <div className="font-medium text-gemini-text">{sub.school_name}</div>
+                          <div className="flex items-center gap-1.5">
+                            <span
+                              className={`rounded-full px-2.5 py-0.5 text-[11px] font-medium ${
+                                !sub.has_plan
+                                  ? 'bg-gemini-surface text-gemini-muted'
+                                  : sub.read_only
+                                    ? 'bg-red-500/15 text-red-700 dark:text-red-300'
+                                    : 'bg-emerald-500/15 text-emerald-700 dark:text-emerald-300'
+                              }`}
+                            >
+                              {!sub.has_plan
+                                ? 'No Plan'
+                                : sub.read_only
+                                  ? `${sub.status === 'SUSPENDED' ? 'Suspended' : 'Expired'} · Read-Only`
+                                  : 'Active'}
+                            </span>
+                            {schoolObj && (
+                              <button
+                                type="button"
+                                disabled={enteringSchoolId === schoolObj.id}
+                                onClick={async () => {
+                                  setEnteringSchoolId(schoolObj.id);
+                                  try {
+                                    const res = await apiFetch<{
+                                      access_token: string;
+                                      org_id: string;
+                                      branch_id: string;
+                                      role: PortalRole;
+                                    }>(`/super-admin/schools/${schoolObj.id}/enter`, {
+                                      method: 'POST',
+                                      roleOverride: 'HQ_SUPER_ADMIN',
+                                      body: JSON.stringify({ branch_id: schoolObj.branches[0]?.id }),
+                                    });
+                                    setSession({
+                                      token: res.access_token,
+                                      orgId: res.org_id,
+                                      branchId: res.branch_id,
+                                      role: res.role,
+                                    });
+                                    router.push('/admin');
+                                  } catch (err) {
+                                    notify('err', err instanceof Error ? err.message : 'Could not enter school.');
+                                  } finally {
+                                    setEnteringSchoolId(null);
+                                  }
+                                }}
+                                aria-label={`Enter ${sub.school_name} Admin`}
+                                title={`Enter ${sub.school_name} Admin`}
+                                className="flex h-7 w-7 items-center justify-center rounded-full text-gemini-muted transition hover:bg-gemini-hover hover:text-gemini-text disabled:opacity-40"
+                              >
+                                <Icon name="chevron_right" size={18} />
+                              </button>
+                            )}
+                          </div>
+                        </div>
+
+                        <div className="mt-2 flex flex-wrap items-center gap-2 text-xs text-gemini-muted">
+                          <span className="rounded-full bg-gemini-surface px-2.5 py-0.5 font-mono text-gemini-text">
+                            {sub.plan_name || `Up to ${sub.seat_limit} users`}
+                          </span>
+                          <span className="font-mono text-[11px]">({sub.seat_limit} seats)</span>
+                          {sub.has_plan && (
+                            <>
+                              <span>· {cycleLabel[sub.cycle]}</span>
+                              <span>· ₹{sub.final_price_inr.toLocaleString('en-IN')}</span>
+                              {sub.coupon_code && (
+                                <span className="rounded-full bg-gemini-pill px-2 py-0.5 font-mono text-[11px] text-gemini-pillText">
+                                  {sub.coupon_code}
+                                </span>
+                              )}
+                            </>
+                          )}
+                        </div>
+
+                        <div className="mt-3">
+                          <div className="flex items-center justify-between text-xs text-gemini-muted">
+                            <span>
+                              Combined Seats: <strong className="text-gemini-text">{sub.seats_used}</strong> / {sub.seat_limit}
+                            </span>
+                            <span className="text-[11px]">
+                              {sub.students_count} students + {sub.staff_count} staff/admins
+                            </span>
+                          </div>
+                          <div className="mt-1.5 h-2 w-full overflow-hidden rounded-full bg-gemini-surface">
+                            <div
+                              className={`h-full rounded-full transition-all ${
+                                pct >= 90 ? 'bg-red-500' : 'bg-gemini-primary'
+                              }`}
+                              style={{ width: `${pct}%` }}
+                            />
+                          </div>
+                        </div>
+
+                        {sub.expires_at && (
+                          <div className="mt-2 text-[11px] text-gemini-muted">
+                            Expires: {new Date(sub.expires_at).toLocaleDateString('en-IN')}
+                          </div>
+                        )}
+                      </div>
+
+                      <div className="flex flex-wrap items-center gap-2 pt-1">
+                        <button
+                          type="button"
+                          onClick={() => {
+                            const pricing = subscriptionsQuery.data?.catalog?.pricing;
+                            const seatNum = sub.seat_limit || 100;
+                            const cycle = sub.cycle ?? 'MONTHLY';
+                            const defaultPrice =
+                              sub.has_plan && sub.base_price_inr > 0
+                                ? sub.base_price_inr
+                                : (pricing?.[seatNum]?.[cycle] ?? 2999);
+                            setPlanForm({
+                              organization_id: sub.organization_id,
+                              school_name: sub.school_name,
+                              plan_name: sub.plan_name || `Up to ${seatNum} Users`,
+                              seat_limit: String(seatNum),
+                              cycle,
+                              base_price_inr: String(defaultPrice),
+                              coupon_code: '',
+                            });
+                            setModal('assign-plan');
+                          }}
+                          className="inline-flex items-center gap-1 rounded-full bg-gemini-pill px-3.5 py-1.5 text-xs font-medium text-gemini-pillText hover:opacity-90"
+                        >
+                          <Icon name="upgrade" size={15} />
+                          <span>{sub.has_plan ? 'Renew / Change Plan' : 'Assign Plan'}</span>
+                        </button>
+
+                        {sub.has_plan && (
+                          <button
+                            type="button"
+                            onClick={async () => {
+                              const nextStatus = sub.read_only ? 'ACTIVE' : 'EXPIRED';
+                              try {
+                                await apiFetch(`/super-admin/subscriptions/${sub.organization_id}/status`, {
+                                  method: 'PATCH',
+                                  roleOverride: 'HQ_SUPER_ADMIN',
+                                  body: JSON.stringify({ status: nextStatus }),
+                                });
+                                await subscriptionsQuery.refetch();
+                                notify(
+                                  'ok',
+                                  nextStatus === 'EXPIRED'
+                                    ? `${sub.school_name} is now Expired (Read-Only for school users).`
+                                    : `Reactivated ${sub.school_name}.`,
+                                );
+                              } catch (err) {
+                                notify('err', err instanceof Error ? err.message : 'Could not update plan status.');
+                              }
+                            }}
+                            className={`inline-flex items-center gap-1 rounded-full border border-gemini-border px-3 py-1.5 text-xs font-medium hover:bg-gemini-hover ${
+                              sub.read_only
+                                ? 'text-emerald-700 dark:text-emerald-300'
+                                : 'text-amber-700 dark:text-amber-300'
+                            }`}
+                          >
+                            <Icon name={sub.read_only ? 'lock_open' : 'lock'} size={14} />
+                            <span>{sub.read_only ? 'Reactivate' : 'Set Read-Only'}</span>
+                          </button>
+                        )}
+                      </div>
+                    </div>
+                  );
+                })}
+              </div>
+            </div>
+            )}
+
+            {/* Plan Catalog Page */}
+            {subPage === 'catalog' && (
+              <div className="grid gap-4 md:grid-cols-2 lg:grid-cols-3">
+                {catalogPlans.map((p) => (
+                  <div
+                    key={p.id}
+                    className="flex flex-col justify-between rounded-3xl border border-gemini-border bg-gemini-surfaceAlt p-5"
+                  >
+                    <div>
+                      <div className="flex items-start justify-between gap-2">
+                        <div className="flex flex-wrap items-center gap-2">
+                          <span className="text-base font-semibold text-gemini-text">{p.name}</span>
+                          {p.badge && (
+                            <span className="rounded-full bg-gemini-pill px-2.5 py-0.5 text-[10px] font-semibold uppercase text-gemini-pillText">
+                              {p.badge}
+                            </span>
+                          )}
+                          {!p.is_active && (
+                            <span className="rounded-full bg-gemini-surface px-2 py-0.5 text-[10px] text-gemini-muted">
+                              Inactive
+                            </span>
+                          )}
+                        </div>
+                        <div className="relative shrink-0" data-catalog-menu>
+                          <button
+                            type="button"
+                            onClick={() =>
+                              setOpenCatalogMenuId((cur) => (cur === p.id ? null : p.id))
+                            }
+                            aria-label={`More actions for ${p.name}`}
+                            className="flex h-8 w-8 items-center justify-center rounded-full text-gemini-muted hover:bg-gemini-hover"
+                          >
+                            <Icon name="more_vert" size={18} />
+                          </button>
+                          {openCatalogMenuId === p.id && (
+                            <div className="absolute right-0 z-30 mt-1 w-44 rounded-2xl border border-gemini-border bg-gemini-elevated p-1.5 text-gemini-text shadow-lg">
+                              <button
+                                type="button"
+                                onClick={() => {
+                                  setOpenCatalogMenuId(null);
+                                  setCatalogPlanForm({
+                                    id: p.id,
+                                    name: p.name,
+                                    seat_limit: String(p.seat_limit),
+                                    description: p.description,
+                                    badge: p.badge ?? '',
+                                    monthly_price_inr: String(p.monthly_price_inr),
+                                    six_month_price_inr: String(p.six_month_price_inr),
+                                    yearly_price_inr: String(p.yearly_price_inr),
+                                    featuresText: p.features.join('\n'),
+                                  });
+                                  setModal('plan');
+                                }}
+                                className="flex w-full items-center gap-2 rounded-xl px-3 py-2 text-left text-xs hover:bg-gemini-hover"
+                              >
+                                <Icon name="edit" size={15} />
+                                <span>Edit Plan</span>
+                              </button>
+                              <button
+                                type="button"
+                                onClick={async () => {
+                                  setOpenCatalogMenuId(null);
+                                  try {
+                                    await apiFetch(`/super-admin/plans/${p.id}`, {
+                                      method: 'PATCH',
+                                      roleOverride: 'HQ_SUPER_ADMIN',
+                                      body: JSON.stringify({ is_active: !p.is_active }),
+                                    });
+                                    await plansQuery.refetch();
+                                    notify('ok', `${p.name} is now ${!p.is_active ? 'Active' : 'Inactive'}.`);
+                                  } catch (err) {
+                                    notify('err', err instanceof Error ? err.message : 'Could not update plan.');
+                                  }
+                                }}
+                                className="flex w-full items-center gap-2 rounded-xl px-3 py-2 text-left text-xs hover:bg-gemini-hover"
+                              >
+                                <Icon name={p.is_active ? 'pause_circle' : 'check_circle'} size={15} />
+                                <span>{p.is_active ? 'Deactivate' : 'Activate'}</span>
+                              </button>
+                              <div className="my-1 border-t border-gemini-border" />
+                              <button
+                                type="button"
+                                onClick={async () => {
+                                  setOpenCatalogMenuId(null);
+                                  try {
+                                    await apiFetch(`/super-admin/plans/${p.id}`, {
+                                      method: 'DELETE',
+                                      roleOverride: 'HQ_SUPER_ADMIN',
+                                    });
+                                    await plansQuery.refetch();
+                                    notify('ok', `Deleted plan ${p.name}.`);
+                                  } catch (err) {
+                                    notify('err', err instanceof Error ? err.message : 'Could not delete plan.');
+                                  }
+                                }}
+                                className="flex w-full items-center gap-2 rounded-xl px-3 py-2 text-left text-xs text-red-600 hover:bg-red-500/10 dark:text-red-400"
+                              >
+                                <Icon name="delete" size={15} />
+                                <span>Delete Plan</span>
+                              </button>
+                            </div>
+                          )}
+                        </div>
+                      </div>
+
+                      {p.description && (
+                        <p className="mt-1 text-xs text-gemini-muted">{p.description}</p>
+                      )}
+
+                      <div className="mt-3 flex items-baseline gap-1">
+                        <span className="font-mono text-2xl font-bold text-gemini-text">
+                          ₹{p.monthly_price_inr.toLocaleString('en-IN')}
+                        </span>
+                        <span className="text-xs text-gemini-muted">/ month</span>
+                      </div>
+                      <div className="mt-0.5 font-mono text-[11px] text-gemini-muted">
+                        6 Mo: ₹{p.six_month_price_inr.toLocaleString('en-IN')} · Yr: ₹{p.yearly_price_inr.toLocaleString('en-IN')}
+                      </div>
+
+                      <div className="mt-3 space-y-1.5 border-t border-gemini-border pt-3">
+                        {p.features.map((feat, idx) => (
+                          <div key={idx} className="flex items-start gap-2 text-xs text-gemini-text">
+                            <Icon name="check_circle" size={14} className="mt-0.5 shrink-0 text-gemini-primary" />
+                            <span>{feat}</span>
+                          </div>
+                        ))}
+                      </div>
+                    </div>
+                  </div>
+                ))}
+              </div>
+            )}
+
+            {/* Coupons Page */}
+            {subPage === 'coupons' && (
+            <div className="space-y-3">
+              <div className="grid gap-3 sm:grid-cols-2 lg:grid-cols-3">
+                {coupons.map((c) => (
+                  <div
+                    key={c.id}
+                    className="flex flex-col justify-between gap-3 rounded-3xl border border-gemini-border bg-gemini-surfaceAlt p-4"
+                  >
+                    <div>
+                      <div className="flex items-start justify-between gap-2">
+                        <div className="flex flex-wrap items-center gap-2">
+                          <span className="font-mono text-sm font-bold text-gemini-text">{c.code}</span>
+                          <span
+                            className={`rounded-full px-2.5 py-0.5 text-[11px] font-medium ${
+                              c.is_active
+                                ? 'bg-emerald-500/15 text-emerald-700 dark:text-emerald-300'
+                                : 'bg-gemini-surface text-gemini-muted'
+                            }`}
+                          >
+                            {c.is_active ? 'Active' : 'Inactive'}
+                          </span>
+                        </div>
+
+                        <div className="relative shrink-0" data-coupon-menu>
+                          <button
+                            type="button"
+                            onClick={() =>
+                              setOpenCouponMenuId((cur) => (cur === c.id ? null : c.id))
+                            }
+                            aria-label={`More actions for ${c.code}`}
+                            className="flex h-8 w-8 items-center justify-center rounded-full text-gemini-muted hover:bg-gemini-hover"
+                          >
+                            <Icon name="more_vert" size={18} />
+                          </button>
+                          {openCouponMenuId === c.id && (
+                            <div className="absolute right-0 z-30 mt-1 w-44 rounded-2xl border border-gemini-border bg-gemini-elevated p-1.5 text-gemini-text shadow-lg">
+                              <button
+                                type="button"
+                                onClick={() => {
+                                  setOpenCouponMenuId(null);
+                                  setCouponForm({
+                                    id: c.id,
+                                    code: c.code,
+                                    tier: c.tier,
+                                    discount_type: c.discount_type,
+                                    discount_value: String(c.discount_value),
+                                    valid_until: c.valid_until ? c.valid_until.slice(0, 10) : '',
+                                    max_uses: c.max_uses !== null ? String(c.max_uses) : '',
+                                  });
+                                  setModal('coupon');
+                                }}
+                                className="flex w-full items-center gap-2 rounded-xl px-3 py-2 text-left text-xs hover:bg-gemini-hover"
+                              >
+                                <Icon name="edit" size={15} />
+                                <span>Edit Coupon</span>
+                              </button>
+                              <button
+                                type="button"
+                                onClick={async () => {
+                                  setOpenCouponMenuId(null);
+                                  try {
+                                    await apiFetch(`/super-admin/coupons/${c.id}`, {
+                                      method: 'PATCH',
+                                      roleOverride: 'HQ_SUPER_ADMIN',
+                                      body: JSON.stringify({ is_active: !c.is_active }),
+                                    });
+                                    await couponsQuery.refetch();
+                                    notify('ok', `${c.code} is now ${!c.is_active ? 'Active' : 'Inactive'}.`);
+                                  } catch (err) {
+                                    notify('err', err instanceof Error ? err.message : 'Could not update coupon.');
+                                  }
+                                }}
+                                className="flex w-full items-center gap-2 rounded-xl px-3 py-2 text-left text-xs hover:bg-gemini-hover"
+                              >
+                                <Icon name={c.is_active ? 'pause_circle' : 'check_circle'} size={15} />
+                                <span>{c.is_active ? 'Deactivate' : 'Activate'}</span>
+                              </button>
+                              <div className="my-1 border-t border-gemini-border" />
+                              <button
+                                type="button"
+                                onClick={async () => {
+                                  setOpenCouponMenuId(null);
+                                  try {
+                                    await apiFetch(`/super-admin/coupons/${c.id}`, {
+                                      method: 'DELETE',
+                                      roleOverride: 'HQ_SUPER_ADMIN',
+                                    });
+                                    await couponsQuery.refetch();
+                                    notify('ok', `Deleted coupon ${c.code}.`);
+                                  } catch (err) {
+                                    notify('err', err instanceof Error ? err.message : 'Could not delete coupon.');
+                                  }
+                                }}
+                                className="flex w-full items-center gap-2 rounded-xl px-3 py-2 text-left text-xs text-red-600 hover:bg-red-500/10 dark:text-red-400"
+                              >
+                                <Icon name="delete" size={15} />
+                                <span>Delete Coupon</span>
+                              </button>
+                            </div>
+                          )}
+                        </div>
+                      </div>
+                      <div className="mt-1.5 text-xs font-medium text-gemini-primary">
+                        {c.discount_type === 'PERCENT'
+                          ? `${c.discount_value}% OFF`
+                          : `₹${c.discount_value.toLocaleString('en-IN')} OFF`}
+                      </div>
+                      <div className="mt-1 text-[11px] text-gemini-muted">
+                        Used: {c.used_count}
+                        {c.max_uses !== null ? ` / ${c.max_uses}` : ' (unlimited)'}
+                        {c.valid_until
+                          ? ` · Valid until ${new Date(c.valid_until).toLocaleDateString('en-IN')}`
+                          : ''}
+                      </div>
+                    </div>
+                  </div>
+                ))}
+                {coupons.length === 0 && (
+                  <div className="rounded-3xl border border-gemini-border bg-gemini-surfaceAlt p-6 text-xs text-gemini-muted sm:col-span-2 lg:col-span-3">
+                    No coupons created yet. Click &quot;+ Create Coupon&quot; to add Bronze, Silver, Gold, or Festival discount codes.
+                  </div>
+                )}
+              </div>
+            </div>
+            )}
+          </div>
         );
       })()}
 
@@ -1662,6 +2387,52 @@ export default function SuperAdminPage() {
                     Generate
                   </button>
                 </div>
+
+                <div className="pt-2 border-t border-gemini-border space-y-2">
+                  <label className="block text-xs font-medium text-gemini-muted">
+                    Choose Subscription Plan (Optional)
+                  </label>
+                  <select
+                    value={onboardForm.plan_id}
+                    onChange={(e) => setOnboardForm({ ...onboardForm, plan_id: e.target.value })}
+                    className="w-full rounded-2xl border border-gemini-border bg-gemini-surfaceAlt px-4 py-2.5 text-sm focus:outline-none"
+                  >
+                    <option value="">No Plan (Assign Later)</option>
+                    {(plansQuery.data?.plans ?? [])
+                      .filter((p) => p.is_active)
+                      .map((p) => (
+                        <option key={p.id} value={p.id}>
+                          {p.name} ({p.seat_limit} users · ₹{p.monthly_price_inr.toLocaleString('en-IN')}/mo)
+                        </option>
+                      ))}
+                  </select>
+                  {onboardForm.plan_id && (
+                    <div className="grid grid-cols-2 gap-2">
+                      <select
+                        value={onboardForm.cycle}
+                        onChange={(e) =>
+                          setOnboardForm({
+                            ...onboardForm,
+                            cycle: e.target.value as 'MONTHLY' | 'SIX_MONTH' | 'YEARLY',
+                          })
+                        }
+                        className="rounded-2xl border border-gemini-border bg-gemini-surfaceAlt px-3 py-2 text-xs focus:outline-none"
+                      >
+                        <option value="MONTHLY">Monthly</option>
+                        <option value="SIX_MONTH">6 Months</option>
+                        <option value="YEARLY">Yearly</option>
+                      </select>
+                      <input
+                        placeholder="Coupon Code"
+                        value={onboardForm.coupon_code}
+                        onChange={(e) =>
+                          setOnboardForm({ ...onboardForm, coupon_code: e.target.value.toUpperCase() })
+                        }
+                        className="rounded-2xl border border-gemini-border bg-gemini-surfaceAlt px-3 py-2 font-mono text-xs uppercase focus:outline-none"
+                      />
+                    </div>
+                  )}
+                </div>
               </div>
             )}
 
@@ -1809,17 +2580,26 @@ export default function SuperAdminPage() {
                 onChange={(e) => setUserForm({ ...userForm, password: e.target.value })}
                 className="w-full rounded-2xl border border-gemini-border bg-gemini-surfaceAlt px-4 py-2.5 text-sm focus:outline-none"
               />
-              <select
-                value={userForm.organization_id}
-                onChange={(e) => setUserForm({ ...userForm, organization_id: e.target.value })}
-                className="w-full rounded-2xl border border-gemini-border bg-gemini-surfaceAlt px-4 py-2.5 text-sm focus:outline-none"
-              >
-                {schools.map((s) => (
-                  <option key={s.id} value={s.id}>
-                    {s.name}
-                  </option>
-                ))}
-              </select>
+              {selectedSchoolId ? (
+                <div className="flex items-center justify-between rounded-2xl border border-gemini-border bg-gemini-surface px-4 py-2.5 text-sm">
+                  <span className="text-xs text-gemini-muted">Play School</span>
+                  <span className="font-medium text-gemini-text">
+                    {schools.find((s) => s.id === selectedSchoolId)?.name ?? 'Selected School'}
+                  </span>
+                </div>
+              ) : (
+                <select
+                  value={userForm.organization_id}
+                  onChange={(e) => setUserForm({ ...userForm, organization_id: e.target.value })}
+                  className="w-full rounded-2xl border border-gemini-border bg-gemini-surfaceAlt px-4 py-2.5 text-sm focus:outline-none"
+                >
+                  {schools.map((s) => (
+                    <option key={s.id} value={s.id}>
+                      {s.name}
+                    </option>
+                  ))}
+                </select>
+              )}
               <select
                 value={userForm.role}
                 onChange={(e) => setUserForm({ ...userForm, role: e.target.value as PortalRole })}
@@ -1827,7 +2607,6 @@ export default function SuperAdminPage() {
               >
                 <option value="BRANCH_ADMIN">School Admin</option>
                 <option value="TEACHER">Teacher</option>
-                <option value="STAFF">Staff</option>
                 <option value="PARENT">Parent</option>
                 <option value="HQ_SUPER_ADMIN">Super Admin</option>
               </select>
@@ -1845,6 +2624,510 @@ export default function SuperAdminPage() {
                 className="min-h-[44px] flex-1 rounded-full bg-gemini-pill text-sm font-medium text-gemini-pillText"
               >
                 Create
+              </button>
+            </div>
+          </form>
+        </div>
+      )}
+
+      {/* Modal: Assign / Renew School Subscription */}
+      {modal === 'assign-plan' && (() => {
+        const pricing = subscriptionsQuery.data?.catalog?.pricing;
+        const basePrice = Math.max(0, Number(planForm.base_price_inr) || 0);
+        const matchedCoupon = (couponsQuery.data?.coupons ?? []).find(
+          (c) => c.is_active && c.code === planForm.coupon_code.trim().toUpperCase(),
+        );
+        const discount = matchedCoupon
+          ? matchedCoupon.discount_type === 'PERCENT'
+            ? Math.round((basePrice * Math.min(100, matchedCoupon.discount_value)) / 100)
+            : Math.min(basePrice, matchedCoupon.discount_value)
+          : 0;
+        const finalPrice = Math.max(0, basePrice - discount);
+
+        return (
+          <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/40 p-4">
+            <form
+              onSubmit={async (e) => {
+                e.preventDefault();
+                setAssigningPlan(true);
+                try {
+                  const seatNum = Math.max(1, Number(planForm.seat_limit) || 100);
+                  await apiFetch('/super-admin/subscriptions/assign', {
+                    method: 'POST',
+                    roleOverride: 'HQ_SUPER_ADMIN',
+                    body: JSON.stringify({
+                      organization_id: planForm.organization_id,
+                      plan_name: planForm.plan_name.trim() || `Up to ${seatNum} Users`,
+                      seat_limit: seatNum,
+                      cycle: planForm.cycle,
+                      base_price_inr: basePrice,
+                      coupon_code: planForm.coupon_code.trim() || undefined,
+                    }),
+                  });
+                  await Promise.all([subscriptionsQuery.refetch(), couponsQuery.refetch()]);
+                  setModal(null);
+                  notify('ok', `Assigned ${planForm.plan_name || `${seatNum}-user plan`} to ${planForm.school_name}.`);
+                } catch (err) {
+                  notify('err', err instanceof Error ? err.message : 'Could not assign plan.');
+                } finally {
+                  setAssigningPlan(false);
+                }
+              }}
+              className="max-h-[90vh] w-full max-w-md overflow-y-auto rounded-4xl bg-gemini-elevated p-6 shadow-xl"
+            >
+              <div className="flex items-center justify-between">
+                <h3 className="text-lg font-medium">Assign / Edit Plan</h3>
+                <button
+                  type="button"
+                  onClick={() => setModal(null)}
+                  className="flex h-9 w-9 items-center justify-center rounded-full bg-gemini-surface"
+                >
+                  <Icon name="close" size={18} />
+                </button>
+              </div>
+              <p className="mt-1 text-xs text-gemini-muted">
+                School: <strong className="text-gemini-text">{planForm.school_name}</strong>
+              </p>
+
+              <div className="mt-4 space-y-3">
+                <div>
+                  <label className="mb-1 block text-xs text-gemini-muted">Plan Name</label>
+                  <input
+                    required
+                    placeholder="e.g. Starter 100, Gold Academy"
+                    value={planForm.plan_name}
+                    onChange={(e) => setPlanForm({ ...planForm, plan_name: e.target.value })}
+                    className="w-full rounded-2xl border border-gemini-border bg-gemini-surfaceAlt px-4 py-2.5 text-sm focus:outline-none"
+                  />
+                </div>
+
+                <div>
+                  <label className="mb-1 block text-xs text-gemini-muted">
+                    Combined User Limit (Admins + Teachers + Students)
+                  </label>
+                  <div className="mb-2 flex flex-wrap gap-1.5">
+                    {[100, 150, 200, 250, 300, 350, 400].map((tier) => (
+                      <button
+                        key={tier}
+                        type="button"
+                        onClick={() => {
+                          const nextPrice = pricing?.[tier]?.[planForm.cycle] ?? basePrice;
+                          setPlanForm({
+                            ...planForm,
+                            seat_limit: String(tier),
+                            plan_name: `Up to ${tier} Users`,
+                            base_price_inr: String(nextPrice),
+                          });
+                        }}
+                        className={`rounded-full px-2.5 py-1 font-mono text-xs transition ${
+                          Number(planForm.seat_limit) === tier
+                            ? 'bg-gemini-pill text-gemini-pillText font-medium'
+                            : 'border border-gemini-border bg-gemini-surface text-gemini-muted hover:bg-gemini-hover'
+                        }`}
+                      >
+                        {tier}
+                      </button>
+                    ))}
+                  </div>
+                  <input
+                    required
+                    type="number"
+                    min={1}
+                    max={10000}
+                    value={planForm.seat_limit}
+                    onChange={(e) => setPlanForm({ ...planForm, seat_limit: e.target.value })}
+                    className="w-full rounded-2xl border border-gemini-border bg-gemini-surfaceAlt px-4 py-2.5 font-mono text-sm focus:outline-none"
+                  />
+                </div>
+
+                <div className="grid grid-cols-2 gap-2">
+                  <div>
+                    <label className="mb-1 block text-xs text-gemini-muted">Billing Cycle</label>
+                    <select
+                      value={planForm.cycle}
+                      onChange={(e) => {
+                        const nextCycle = e.target.value as 'MONTHLY' | 'SIX_MONTH' | 'YEARLY';
+                        const seatNum = Number(planForm.seat_limit);
+                        const tierPrice = pricing?.[seatNum]?.[nextCycle];
+                        setPlanForm({
+                          ...planForm,
+                          cycle: nextCycle,
+                          ...(tierPrice !== undefined ? { base_price_inr: String(tierPrice) } : {}),
+                        });
+                      }}
+                      className="w-full rounded-2xl border border-gemini-border bg-gemini-surfaceAlt px-3 py-2.5 text-sm focus:outline-none"
+                    >
+                      <option value="MONTHLY">Monthly (1 Mo)</option>
+                      <option value="SIX_MONTH">6 Months</option>
+                      <option value="YEARLY">Yearly (12 Mo)</option>
+                    </select>
+                  </div>
+                  <div>
+                    <label className="mb-1 block text-xs text-gemini-muted">Plan Price (₹)</label>
+                    <input
+                      required
+                      type="number"
+                      min={0}
+                      value={planForm.base_price_inr}
+                      onChange={(e) => setPlanForm({ ...planForm, base_price_inr: e.target.value })}
+                      className="w-full rounded-2xl border border-gemini-border bg-gemini-surfaceAlt px-3 py-2.5 font-mono text-sm focus:outline-none"
+                    />
+                  </div>
+                </div>
+
+                <div>
+                  <label className="mb-1 block text-xs text-gemini-muted">
+                    Coupon Code (Optional)
+                  </label>
+                  <input
+                    placeholder="Optional coupon code (e.g. NEWYEAR100)"
+                    value={planForm.coupon_code}
+                    onChange={(e) => setPlanForm({ ...planForm, coupon_code: e.target.value.toUpperCase() })}
+                    className="w-full rounded-2xl border border-gemini-border bg-gemini-surfaceAlt px-4 py-2.5 font-mono text-sm uppercase focus:outline-none"
+                  />
+                  {(couponsQuery.data?.coupons ?? []).filter((c) => c.is_active).length > 0 && (
+                    <div className="mt-2 flex flex-wrap gap-1.5">
+                      {(couponsQuery.data?.coupons ?? [])
+                        .filter((c) => c.is_active)
+                        .map((c) => (
+                          <button
+                            key={c.id}
+                            type="button"
+                            onClick={() => setPlanForm({ ...planForm, coupon_code: c.code })}
+                            className="rounded-full border border-gemini-border bg-gemini-surface px-2.5 py-0.5 font-mono text-[11px] hover:bg-gemini-hover"
+                          >
+                            {c.code}
+                          </button>
+                        ))}
+                    </div>
+                  )}
+                </div>
+
+                <div className="rounded-2xl border border-gemini-border bg-gemini-surface p-3.5 text-xs space-y-1">
+                  <div className="flex justify-between">
+                    <span className="text-gemini-muted">Base Price</span>
+                    <span className="font-mono">₹{basePrice.toLocaleString('en-IN')}</span>
+                  </div>
+                  {discount > 0 && (
+                    <div className="flex justify-between text-emerald-700 dark:text-emerald-300">
+                      <span>Coupon Discount ({matchedCoupon?.code})</span>
+                      <span className="font-mono">-₹{discount.toLocaleString('en-IN')}</span>
+                    </div>
+                  )}
+                  <div className="flex justify-between border-t border-gemini-border pt-1.5 text-sm font-semibold">
+                    <span>Final Payable</span>
+                    <span className="font-mono">₹{finalPrice.toLocaleString('en-IN')}</span>
+                  </div>
+                </div>
+              </div>
+
+              <div className="mt-5 flex gap-2">
+                <button
+                  type="button"
+                  disabled={assigningPlan}
+                  onClick={() => setModal(null)}
+                  className="min-h-[44px] flex-1 rounded-full bg-gemini-surface text-sm font-medium"
+                >
+                  Cancel
+                </button>
+                <button
+                  type="submit"
+                  disabled={assigningPlan}
+                  className="min-h-[44px] flex-1 rounded-full bg-gemini-pill text-sm font-medium text-gemini-pillText disabled:opacity-50"
+                >
+                  {assigningPlan ? 'Saving...' : 'Activate Plan'}
+                </button>
+              </div>
+            </form>
+          </div>
+        );
+      })()}
+
+      {/* Modal: Create / Edit Coupon */}
+      {modal === 'coupon' && (
+        <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/40 p-4">
+          <form
+            onSubmit={async (e) => {
+              e.preventDefault();
+              setCreatingCoupon(true);
+              const isEdit = Boolean(couponForm.id);
+              try {
+                await apiFetch(
+                  isEdit ? `/super-admin/coupons/${couponForm.id}` : '/super-admin/coupons',
+                  {
+                    method: isEdit ? 'PATCH' : 'POST',
+                    roleOverride: 'HQ_SUPER_ADMIN',
+                    body: JSON.stringify({
+                      code: couponForm.code.trim().toUpperCase(),
+                      tier: couponForm.tier,
+                      discount_type: couponForm.discount_type,
+                      discount_value: Number(couponForm.discount_value) || 0,
+                      valid_until: couponForm.valid_until || (isEdit ? null : undefined),
+                      max_uses: couponForm.max_uses
+                        ? Number(couponForm.max_uses)
+                        : isEdit
+                          ? null
+                          : undefined,
+                    }),
+                  },
+                );
+                await couponsQuery.refetch();
+                setModal(null);
+                notify(
+                  'ok',
+                  `${isEdit ? 'Updated' : 'Created'} coupon ${couponForm.code.trim().toUpperCase()}.`,
+                );
+              } catch (err) {
+                notify(
+                  'err',
+                  err instanceof Error
+                    ? err.message
+                    : `Could not ${isEdit ? 'update' : 'create'} coupon.`,
+                );
+              } finally {
+                setCreatingCoupon(false);
+              }
+            }}
+            className="max-h-[90vh] w-full max-w-md overflow-y-auto rounded-4xl bg-gemini-elevated p-6 shadow-xl"
+          >
+            <div className="flex items-center justify-between">
+              <h3 className="text-lg font-medium">
+                {couponForm.id ? 'Edit Coupon' : 'Create Coupon'}
+              </h3>
+              <button
+                type="button"
+                onClick={() => setModal(null)}
+                className="flex h-9 w-9 items-center justify-center rounded-full bg-gemini-surface"
+              >
+                <Icon name="close" size={18} />
+              </button>
+            </div>
+            <div className="mt-4 space-y-3">
+              <input
+                required
+                placeholder="Coupon Code (e.g. WELCOME20, NEWYEAR100)"
+                value={couponForm.code}
+                onChange={(e) => setCouponForm({ ...couponForm, code: e.target.value.toUpperCase() })}
+                className="w-full rounded-2xl border border-gemini-border bg-gemini-surfaceAlt px-4 py-2.5 font-mono text-sm uppercase focus:outline-none"
+              />
+              <select
+                value={couponForm.discount_type}
+                onChange={(e) =>
+                  setCouponForm({
+                    ...couponForm,
+                    discount_type: e.target.value as 'PERCENT' | 'FLAT_INR',
+                  })
+                }
+                className="w-full rounded-2xl border border-gemini-border bg-gemini-surfaceAlt px-4 py-2.5 text-sm focus:outline-none"
+              >
+                <option value="PERCENT">% Discount</option>
+                <option value="FLAT_INR">Flat ₹ Discount</option>
+              </select>
+              <input
+                required
+                type="number"
+                min={1}
+                placeholder={couponForm.discount_type === 'PERCENT' ? 'Discount % (e.g. 20)' : 'Discount ₹ (e.g. 2000)'}
+                value={couponForm.discount_value}
+                onChange={(e) => setCouponForm({ ...couponForm, discount_value: e.target.value })}
+                className="w-full rounded-2xl border border-gemini-border bg-gemini-surfaceAlt px-4 py-2.5 text-sm focus:outline-none"
+              />
+              <div className="grid grid-cols-2 gap-2">
+                <input
+                  type="date"
+                  value={couponForm.valid_until}
+                  onChange={(e) => setCouponForm({ ...couponForm, valid_until: e.target.value })}
+                  className="rounded-2xl border border-gemini-border bg-gemini-surfaceAlt px-4 py-2.5 text-sm focus:outline-none"
+                />
+                <input
+                  type="number"
+                  min={1}
+                  placeholder="Max Uses (Optional)"
+                  value={couponForm.max_uses}
+                  onChange={(e) => setCouponForm({ ...couponForm, max_uses: e.target.value })}
+                  className="rounded-2xl border border-gemini-border bg-gemini-surfaceAlt px-4 py-2.5 text-sm focus:outline-none"
+                />
+              </div>
+            </div>
+            <div className="mt-5 flex gap-2">
+              <button
+                type="button"
+                disabled={creatingCoupon}
+                onClick={() => setModal(null)}
+                className="min-h-[44px] flex-1 rounded-full bg-gemini-surface text-sm font-medium"
+              >
+                Cancel
+              </button>
+              <button
+                type="submit"
+                disabled={creatingCoupon}
+                className="min-h-[44px] flex-1 rounded-full bg-gemini-pill text-sm font-medium text-gemini-pillText disabled:opacity-50"
+              >
+                {creatingCoupon
+                  ? 'Saving...'
+                  : couponForm.id
+                    ? 'Save Changes'
+                    : 'Create Coupon'}
+              </button>
+            </div>
+          </form>
+        </div>
+      )}
+
+      {/* Modal: Create / Edit Subscription Plan */}
+      {modal === 'plan' && (
+        <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/40 p-4">
+          <form
+            onSubmit={async (e) => {
+              e.preventDefault();
+              setSavingCatalogPlan(true);
+              const isEdit = Boolean(catalogPlanForm.id);
+              const payload = {
+                name: catalogPlanForm.name.trim(),
+                seat_limit: Math.max(1, Number(catalogPlanForm.seat_limit) || 100),
+                description: catalogPlanForm.description.trim(),
+                badge: catalogPlanForm.badge.trim() || null,
+                monthly_price_inr: Math.max(0, Number(catalogPlanForm.monthly_price_inr) || 0),
+                six_month_price_inr: Math.max(0, Number(catalogPlanForm.six_month_price_inr) || 0),
+                yearly_price_inr: Math.max(0, Number(catalogPlanForm.yearly_price_inr) || 0),
+                features: catalogPlanForm.featuresText
+                  .split('\n')
+                  .map((s) => s.trim())
+                  .filter(Boolean),
+              };
+              try {
+                await apiFetch(
+                  isEdit ? `/super-admin/plans/${catalogPlanForm.id}` : '/super-admin/plans',
+                  {
+                    method: isEdit ? 'PATCH' : 'POST',
+                    roleOverride: 'HQ_SUPER_ADMIN',
+                    body: JSON.stringify(payload),
+                  },
+                );
+                await plansQuery.refetch();
+                setModal(null);
+                notify('ok', `${isEdit ? 'Updated' : 'Created'} plan ${payload.name}.`);
+              } catch (err) {
+                notify('err', err instanceof Error ? err.message : 'Could not save plan.');
+              } finally {
+                setSavingCatalogPlan(false);
+              }
+            }}
+            className="max-h-[90vh] w-full max-w-md overflow-y-auto rounded-4xl bg-gemini-elevated p-6 shadow-xl"
+          >
+            <div className="flex items-center justify-between">
+              <h3 className="text-lg font-medium">
+                {catalogPlanForm.id ? 'Edit Plan' : 'Create Plan'}
+              </h3>
+              <button
+                type="button"
+                onClick={() => setModal(null)}
+                className="flex h-9 w-9 items-center justify-center rounded-full bg-gemini-surface"
+              >
+                <Icon name="close" size={18} />
+              </button>
+            </div>
+            <div className="mt-4 space-y-3">
+              <div className="grid grid-cols-2 gap-2">
+                <input
+                  required
+                  placeholder="Plan Name (e.g. Plus 200)"
+                  value={catalogPlanForm.name}
+                  onChange={(e) => setCatalogPlanForm({ ...catalogPlanForm, name: e.target.value })}
+                  className="rounded-2xl border border-gemini-border bg-gemini-surfaceAlt px-4 py-2.5 text-sm focus:outline-none"
+                />
+                <input
+                  required
+                  type="number"
+                  min={1}
+                  placeholder="Max Users"
+                  value={catalogPlanForm.seat_limit}
+                  onChange={(e) => setCatalogPlanForm({ ...catalogPlanForm, seat_limit: e.target.value })}
+                  className="rounded-2xl border border-gemini-border bg-gemini-surfaceAlt px-4 py-2.5 font-mono text-sm focus:outline-none"
+                />
+              </div>
+              <div className="grid grid-cols-2 gap-2">
+                <input
+                  placeholder="Description / Tagline"
+                  value={catalogPlanForm.description}
+                  onChange={(e) => setCatalogPlanForm({ ...catalogPlanForm, description: e.target.value })}
+                  className="rounded-2xl border border-gemini-border bg-gemini-surfaceAlt px-4 py-2.5 text-sm focus:outline-none"
+                />
+                <input
+                  placeholder="Badge (e.g. POPULAR)"
+                  value={catalogPlanForm.badge}
+                  onChange={(e) => setCatalogPlanForm({ ...catalogPlanForm, badge: e.target.value })}
+                  className="rounded-2xl border border-gemini-border bg-gemini-surfaceAlt px-4 py-2.5 text-sm focus:outline-none"
+                />
+              </div>
+              <div className="grid grid-cols-3 gap-2">
+                <div>
+                  <label className="mb-1 block text-[11px] text-gemini-muted">Monthly ₹</label>
+                  <input
+                    required
+                    type="number"
+                    min={0}
+                    value={catalogPlanForm.monthly_price_inr}
+                    onChange={(e) =>
+                      setCatalogPlanForm({ ...catalogPlanForm, monthly_price_inr: e.target.value })
+                    }
+                    className="w-full rounded-2xl border border-gemini-border bg-gemini-surfaceAlt px-3 py-2 font-mono text-sm focus:outline-none"
+                  />
+                </div>
+                <div>
+                  <label className="mb-1 block text-[11px] text-gemini-muted">6 Months ₹</label>
+                  <input
+                    required
+                    type="number"
+                    min={0}
+                    value={catalogPlanForm.six_month_price_inr}
+                    onChange={(e) =>
+                      setCatalogPlanForm({ ...catalogPlanForm, six_month_price_inr: e.target.value })
+                    }
+                    className="w-full rounded-2xl border border-gemini-border bg-gemini-surfaceAlt px-3 py-2 font-mono text-sm focus:outline-none"
+                  />
+                </div>
+                <div>
+                  <label className="mb-1 block text-[11px] text-gemini-muted">Yearly ₹</label>
+                  <input
+                    required
+                    type="number"
+                    min={0}
+                    value={catalogPlanForm.yearly_price_inr}
+                    onChange={(e) =>
+                      setCatalogPlanForm({ ...catalogPlanForm, yearly_price_inr: e.target.value })
+                    }
+                    className="w-full rounded-2xl border border-gemini-border bg-gemini-surfaceAlt px-3 py-2 font-mono text-sm focus:outline-none"
+                  />
+                </div>
+              </div>
+              <div>
+                <label className="mb-1 block text-[11px] text-gemini-muted">
+                  Features (one per line)
+                </label>
+                <textarea
+                  rows={4}
+                  value={catalogPlanForm.featuresText}
+                  onChange={(e) => setCatalogPlanForm({ ...catalogPlanForm, featuresText: e.target.value })}
+                  className="w-full rounded-2xl border border-gemini-border bg-gemini-surfaceAlt px-4 py-2.5 text-sm focus:outline-none"
+                />
+              </div>
+            </div>
+            <div className="mt-5 flex gap-2">
+              <button
+                type="button"
+                disabled={savingCatalogPlan}
+                onClick={() => setModal(null)}
+                className="min-h-[44px] flex-1 rounded-full bg-gemini-surface text-sm font-medium"
+              >
+                Cancel
+              </button>
+              <button
+                type="submit"
+                disabled={savingCatalogPlan}
+                className="min-h-[44px] flex-1 rounded-full bg-gemini-pill text-sm font-medium text-gemini-pillText disabled:opacity-50"
+              >
+                {savingCatalogPlan ? 'Saving...' : catalogPlanForm.id ? 'Save Changes' : 'Create Plan'}
               </button>
             </div>
           </form>

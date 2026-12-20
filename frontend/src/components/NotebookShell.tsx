@@ -38,6 +38,7 @@ interface NotebookShellProps {
   leftFooter?: React.ReactNode;
   leftCollapsedItems?: CollapsedNavItem[];
   rightTitle?: string;
+  hideRightHeaderIcon?: boolean;
   rightBanner?: React.ReactNode;
   studioActions?: StudioAction[];
   rightExtra?: React.ReactNode;
@@ -71,6 +72,7 @@ export function NotebookShell({
   leftFooter,
   leftCollapsedItems,
   rightTitle = 'Studio',
+  hideRightHeaderIcon = false,
   rightBanner,
   studioActions,
   rightExtra,
@@ -127,6 +129,13 @@ export function NotebookShell({
   const [academyModalOpen, setAcademyModalOpen] = useState(false);
   const [isSuperAdmin, setIsSuperAdmin] = useState(false);
   const [hasReturnSession, setHasReturnSession] = useState(false);
+  const [subStatus, setSubStatus] = useState<{
+    read_only: boolean;
+    status: string;
+    expires_at: string | null;
+    seat_limit: number;
+    seats_used: number;
+  } | null>(null);
   const [broadcasts, setBroadcasts] = useState<Array<{ id: string; title?: string; body?: string; sender_name?: string }>>([]);
   const headerRef = useRef<HTMLElement>(null);
 
@@ -136,6 +145,17 @@ export function NotebookShell({
     setHasReturnSession(
       session.role !== 'BRANCH_ADMIN' && Boolean(window.localStorage.getItem('xorbay_return_session')),
     );
+    if (session.token && pathname !== '/super-admin' && pathname !== '/login') {
+      apiFetch<{
+        read_only: boolean;
+        status: string;
+        expires_at: string | null;
+        seat_limit: number;
+        seats_used: number;
+      }>('/subscription/status')
+        .then((res) => setSubStatus(res))
+        .catch(() => {});
+    }
     if (session.fullName) {
       setDisplayName(session.fullName);
     }
@@ -213,6 +233,7 @@ export function NotebookShell({
   const handleLogout = () => {
     if (typeof window !== 'undefined') {
       window.localStorage.removeItem('xorbay_session');
+      window.localStorage.removeItem('xorbay_return_session');
     }
     setOpenMenu(null);
     router.push('/login');
@@ -602,6 +623,28 @@ export function NotebookShell({
 
         {/* Center Canvas */}
         <main className="flex min-h-0 min-w-0 flex-1 flex-col overflow-hidden rounded-3xl border border-gemini-border bg-gemini-bg">
+          {subStatus?.read_only && pathname !== '/super-admin' && (
+            <div
+              role="alert"
+              className={`flex flex-wrap items-center justify-between gap-2 border-b px-4 py-2.5 text-xs font-medium ${
+                isSuperAdmin
+                  ? 'border-gemini-border bg-gemini-pill/40 text-gemini-pillText'
+                  : 'border-amber-500/30 bg-amber-500/15 text-amber-800 dark:text-amber-200'
+              }`}
+            >
+              <div className="flex items-center gap-2">
+                <Icon name={isSuperAdmin ? 'admin_panel_settings' : 'lock'} size={16} />
+                <span>
+                  {isSuperAdmin
+                    ? 'School plan is expired (Read-Only for school users) — Super Admin full edit access is active.'
+                    : 'Plan Expired — Read-Only Mode. Editing is temporarily closed until renewed by Super Admin.'}
+                </span>
+              </div>
+              <span className="font-mono text-[11px] opacity-80">
+                {subStatus.seats_used}/{subStatus.seat_limit} seats
+              </span>
+            </div>
+          )}
           <div
             className={
               flush
@@ -646,9 +689,11 @@ export function NotebookShell({
         {/* Desktop Right Quick Actions Rail (always collapsed, icon-only) */}
         {hasRightPanel && studioActions && (
           <aside className="hidden w-16 flex-col items-center rounded-3xl bg-gemini-surface p-2.5 xl:flex xl:min-h-0">
-            <div className="mb-3 flex h-8 w-full shrink-0 items-center justify-center text-gemini-primary" title={rightTitle}>
-              <Icon name="bolt" size={18} />
-            </div>
+            {!hideRightHeaderIcon && (
+              <div className="mb-3 flex h-8 w-full shrink-0 items-center justify-center text-gemini-primary" title={rightTitle}>
+                <Icon name="bolt" size={18} />
+              </div>
+            )}
             <div className="flex min-h-0 w-full flex-1 flex-col items-center gap-2 overflow-y-auto overflow-x-hidden py-1">
               {studioActions.map((act) => (
                 <button

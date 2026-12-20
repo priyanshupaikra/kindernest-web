@@ -50,7 +50,6 @@ describe('Platform Frontend General Tests', () => {
   it.each([
     ['PHOTO' as const, 'image/png', 'photo.png'],
     ['VIDEO' as const, 'video/mp4', 'clip.mp4'],
-    ['DOCUMENT' as const, 'application/pdf', 'cert.pdf'],
   ])('uploadMediaFile runs 3-step upload-url -> PUT -> complete flow for %s', async (kind, mime, name) => {
     const mediaId = `m-${Math.floor(Math.random() * 10000)}`;
     const putUrl = `https://r2.test/put-${mediaId}`;
@@ -85,6 +84,43 @@ describe('Platform Frontend General Tests', () => {
     expect(fetchMock).toHaveBeenCalledTimes(3);
     expect(fetchMock.mock.calls[1][0]).toBe(putUrl);
     expect(fetchMock.mock.calls[1][1].method).toBe('PUT');
+  });
+
+  it('uploadMediaFile rejects PDFs and falls back to backend proxy on CORS error', async () => {
+    const pdfFile = new File(['%PDF'], 'doc.pdf', { type: 'application/pdf' });
+    await expect(uploadMediaFile(pdfFile, 'PHOTO', 'TEACHER')).rejects.toThrow(
+      /Only image and video files are allowed/i,
+    );
+
+    const mediaId = `m-proxy-${Math.floor(Math.random() * 1000)}`;
+    const fetchMock = vi
+      .fn()
+      .mockResolvedValueOnce({
+        ok: true,
+        status: 201,
+        json: async () => ({
+          media_id: mediaId,
+          upload_url: 'https://r2.test/cors-blocked',
+          expires_in_seconds: 900,
+        }),
+      })
+      .mockRejectedValueOnce(new TypeError('Failed to fetch'))
+      .mockResolvedValueOnce({
+        ok: true,
+        status: 200,
+        json: async () => ({
+          media_id: mediaId,
+          status: 'READY',
+          signed_url: `https://r2.test/get-${mediaId}`,
+        }),
+      });
+    vi.stubGlobal('fetch', fetchMock);
+
+    const imgFile = new File(['img'], 'photo.jpg', { type: 'image/jpeg' });
+    const res = await uploadMediaFile(imgFile, 'PHOTO', 'TEACHER');
+    expect(res.media_id).toBe(mediaId);
+    expect(fetchMock).toHaveBeenCalledTimes(3);
+    expect(String(fetchMock.mock.calls[2][0])).toContain(`/media/${mediaId}/upload`);
   });
 
   it('LoginPage toggles password visibility with the eye button', () => {

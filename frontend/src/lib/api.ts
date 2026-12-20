@@ -159,7 +159,7 @@ export async function apiFetch<T>(
 
   const buildHeaders = (tokenOverride?: string) => {
     const headers = new Headers(options.headers);
-    if (options.body !== undefined) {
+    if (options.body !== undefined && !headers.has('Content-Type')) {
       headers.set('Content-Type', 'application/json');
     }
     const activeToken = tokenOverride ?? activeSessionToken;
@@ -220,26 +220,52 @@ export async function apiFetch<T>(
   return res.json() as Promise<T>;
 }
 
+export const MAX_MEDIA_FILE_BYTES = 50 * 1024 * 1024; // 50 MB
+
+export const ALLOWED_MEDIA_MIME_TYPES = [
+  'image/jpeg',
+  'image/png',
+  'image/webp',
+  'image/gif',
+  'image/heic',
+  'image/heif',
+  'video/mp4',
+  'video/webm',
+  'video/quicktime',
+  'video/x-m4v',
+] as const;
+
+export function validateMediaFile(file: File): { kind: 'PHOTO' | 'VIDEO'; contentType: string } {
+  const mime = (file.type || '').toLowerCase();
+  const isImage = mime.startsWith('image/');
+  const isVideo = mime.startsWith('video/');
+
+  if (!isImage && !isVideo) {
+    throw new Error('Only image and video files are allowed (PDFs and documents are not supported).');
+  }
+
+  if (file.size > MAX_MEDIA_FILE_BYTES) {
+    throw new Error('File size exceeds the 50 MB maximum limit.');
+  }
+
+  const inferredKind: 'PHOTO' | 'VIDEO' = isVideo ? 'VIDEO' : 'PHOTO';
+  const contentType = (ALLOWED_MEDIA_MIME_TYPES as readonly string[]).includes(mime)
+    ? mime
+    : inferredKind === 'VIDEO'
+      ? 'video/mp4'
+      : 'image/jpeg';
+
+  return { kind: inferredKind, contentType };
+}
+
 export async function uploadMediaFile(
   file: File,
-  kind?: 'PHOTO' | 'VIDEO' | 'DOCUMENT',
+  kind?: 'PHOTO' | 'VIDEO',
   roleOverride?: PortalRole,
 ): Promise<{ media_id: string; signed_url: string }> {
-  const inferredKind: 'PHOTO' | 'VIDEO' | 'DOCUMENT' =
-    kind ??
-    (file.type.startsWith('video/')
-      ? 'VIDEO'
-      : file.type === 'application/pdf'
-        ? 'DOCUMENT'
-        : 'PHOTO');
-
-  const contentType =
-    file.type ||
-    (inferredKind === 'VIDEO'
-      ? 'video/mp4'
-      : inferredKind === 'DOCUMENT'
-        ? 'application/pdf'
-        : 'image/jpeg');
+  const validated = validateMediaFile(file);
+  const inferredKind: 'PHOTO' | 'VIDEO' = kind ?? validated.kind;
+  const contentType = validated.contentType;
 
   const init = await apiFetch<{
     media_id: string;
@@ -252,17 +278,47 @@ export async function uploadMediaFile(
       filename: file.name,
       kind: inferredKind,
       content_type: contentType,
+      file_size: file.size,
     }),
   });
 
-  const putRes = await fetch(init.upload_url, {
-    method: 'PUT',
-    headers: { 'Content-Type': contentType },
-    body: file,
-  });
+  let directPutOk = false;
+  let directPutStatus = 0;
+  try {
+    const putRes = await fetch(init.upload_url, {
+      method: 'PUT',
+      headers: { 'Content-Type': contentType },
+      body: file,
+    });
+    directPutOk = putRes.ok;
+    directPutStatus = putRes.status;
+  } catch {
+    // Direct S3/R2 PUT failed (e.g. CORS or network restriction) -> fall back to backend upload proxy
+    directPutOk = false;
+  }
 
-  if (!putRes.ok) {
-    throw new Error(`Media upload failed (${putRes.status}).`);
+  if (!directPutOk) {
+    try {
+      const proxied = await apiFetch<{
+        media_id: string;
+        status: string;
+        signed_url: string;
+      }>(`/media/${init.media_id}/upload`, {
+        method: 'PUT',
+        roleOverride,
+        headers: { 'Content-Type': contentType },
+        body: file,
+      });
+      return {
+        media_id: proxied.media_id,
+        signed_url: proxied.signed_url,
+      };
+    } catch (proxyErr) {
+      if (directPutStatus) {
+        throw new Error(`Media upload failed (${directPutStatus}).`);
+      }
+      throw proxyErr;
+    }
   }
 
   const completed = await apiFetch<{
