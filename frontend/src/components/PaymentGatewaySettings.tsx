@@ -6,7 +6,7 @@ import { apiFetch } from '../lib/api';
 import { Icon } from './Icon';
 
 interface GatewaySettings {
-  active: 'cashfree' | 'razorpay';
+  active: 'cashfree' | 'razorpay' | 'payu' | null;
   cashfree: {
     configured: boolean;
     app_id: string;
@@ -20,9 +20,22 @@ interface GatewaySettings {
     secret_masked: string;
     using_platform_default: boolean;
   };
+  payu: {
+    configured: boolean;
+    merchant_key: string;
+    secret_masked: string;
+    env: 'test' | 'production';
+    using_platform_default: boolean;
+  };
 }
 
-type Provider = 'cashfree' | 'razorpay';
+type Provider = 'cashfree' | 'razorpay' | 'payu';
+
+const PROVIDER_LABEL: Record<Provider, string> = {
+  cashfree: 'Cashfree',
+  razorpay: 'Razorpay',
+  payu: 'PayU',
+};
 
 const inputCls =
   'w-full rounded-xl border border-gemini-border bg-gemini-elevated px-3 py-2 font-mono text-xs focus:border-gemini-primary focus:outline-none';
@@ -38,6 +51,7 @@ export function PaymentGatewaySettings({ notify }: { notify: (msg: string) => vo
 
   const [cf, setCf] = useState({ app_id: '', secret_key: '', env: 'sandbox' as 'sandbox' | 'production' });
   const [rz, setRz] = useState({ key_id: '', key_secret: '' });
+  const [pu, setPu] = useState({ merchant_key: '', salt: '', env: 'test' as 'test' | 'production' });
   const [busy, setBusy] = useState<string | null>(null);
   const [seeded, setSeeded] = useState(false);
 
@@ -45,6 +59,7 @@ export function PaymentGatewaySettings({ notify }: { notify: (msg: string) => vo
     setSeeded(true);
     setCf({ app_id: data.cashfree.app_id, secret_key: '', env: data.cashfree.env });
     setRz({ key_id: data.razorpay.key_id, key_secret: '' });
+    setPu({ merchant_key: data.payu.merchant_key, salt: '', env: data.payu.env });
   }
 
   const call = async <T,>(label: string, fn: () => Promise<T>) => {
@@ -63,7 +78,9 @@ export function PaymentGatewaySettings({ notify }: { notify: (msg: string) => vo
     const body =
       provider === 'cashfree'
         ? { cashfree: { app_id: cf.app_id, env: cf.env, ...(cf.secret_key ? { secret_key: cf.secret_key } : {}) } }
-        : { razorpay: { key_id: rz.key_id, ...(rz.key_secret ? { key_secret: rz.key_secret } : {}) } };
+        : provider === 'razorpay'
+          ? { razorpay: { key_id: rz.key_id, ...(rz.key_secret ? { key_secret: rz.key_secret } : {}) } }
+          : { payu: { merchant_key: pu.merchant_key, env: pu.env, ...(pu.salt ? { salt: pu.salt } : {}) } };
     const res = await call(`save-${provider}`, () =>
       apiFetch<GatewaySettings>('/billing/gateway-settings', {
         method: 'PUT',
@@ -74,8 +91,9 @@ export function PaymentGatewaySettings({ notify }: { notify: (msg: string) => vo
     if (res) {
       setCf((p) => ({ ...p, secret_key: '' }));
       setRz((p) => ({ ...p, key_secret: '' }));
+      setPu((p) => ({ ...p, salt: '' }));
       await query.refetch();
-      notify(`${provider === 'cashfree' ? 'Cashfree' : 'Razorpay'} details saved.`);
+      notify(`${PROVIDER_LABEL[provider]} details saved.`);
     }
   };
 
@@ -100,7 +118,7 @@ export function PaymentGatewaySettings({ notify }: { notify: (msg: string) => vo
     );
     if (res) {
       await query.refetch();
-      notify(`${provider === 'cashfree' ? 'Cashfree' : 'Razorpay'} is now used for fee payments.`);
+      notify(`${PROVIDER_LABEL[provider]} is now used for fee payments.`);
     }
   };
 
@@ -192,8 +210,8 @@ export function PaymentGatewaySettings({ notify }: { notify: (msg: string) => vo
       <div>
         <h2 className="google-sans-flex text-xl font-normal">Payment gateways</h2>
         <p className="mt-1 text-xs text-gemini-muted">
-          Enter your school&apos;s own gateway keys so fee payments from parents go straight to your account.
-          Secret keys are encrypted and never shown again.
+          Choose any one gateway, enter your school&apos;s own keys, and fee payments from parents go straight to your
+          account. Secret keys are encrypted and never shown again. Parents can pay online only once a gateway is set up.
         </p>
       </div>
       {query.isLoading ? (
@@ -201,7 +219,7 @@ export function PaymentGatewaySettings({ notify }: { notify: (msg: string) => vo
       ) : query.isError || !data ? (
         <p className="text-xs text-gemini-muted">Could not load payment settings.</p>
       ) : (
-        <div className="grid gap-4 lg:grid-cols-2">
+        <div className="grid gap-4 lg:grid-cols-2 xl:grid-cols-3">
           {card(
             'cashfree',
             'Cashfree',
@@ -240,11 +258,32 @@ export function PaymentGatewaySettings({ notify }: { notify: (msg: string) => vo
             </>,
             Boolean(rz.key_id.trim()) && (Boolean(rz.key_secret.trim()) || data.razorpay.configured),
           )}
+          {card(
+            'payu',
+            'PayU',
+            data.payu,
+            <>
+              <input className={inputCls} placeholder="Merchant key" value={pu.merchant_key} onChange={(e) => setPu({ ...pu, merchant_key: e.target.value })} autoComplete="off" />
+              <input
+                className={inputCls}
+                type="password"
+                placeholder={data.payu.configured ? `Salt (${data.payu.secret_masked}) — leave blank to keep` : 'Merchant salt'}
+                value={pu.salt}
+                onChange={(e) => setPu({ ...pu, salt: e.target.value })}
+                autoComplete="new-password"
+              />
+              <select className={inputCls} value={pu.env} onChange={(e) => setPu({ ...pu, env: e.target.value as 'test' | 'production' })}>
+                <option value="test">Test (no real money)</option>
+                <option value="production">Production (live money)</option>
+              </select>
+            </>,
+            Boolean(pu.merchant_key.trim()) && (Boolean(pu.salt.trim()) || data.payu.configured),
+          )}
         </div>
       )}
       <p className="text-[11px] text-gemini-muted">
-        Cashfree and Razorpay are supported today. Subscription payments for the app itself are separate and
-        are not affected by these settings.
+        Cashfree, Razorpay and PayU are supported. Fees always go to your own account. Kindernest only receives
+        the school&apos;s subscription payment, which is separate and not affected by these settings.
       </p>
     </div>
   );

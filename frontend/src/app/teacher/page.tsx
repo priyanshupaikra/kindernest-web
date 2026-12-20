@@ -33,6 +33,7 @@ export default function TeacherPortalPage() {
   const [activeRoom, setActiveRoom] = useState('');
   const [activeRoomId, setActiveRoomId] = useState<string | null>(null);
   const [teacherView, setTeacherView] = useState<'home' | 'classes' | 'roster' | 'media' | 'chats'>('home');
+  const [selectedClassDetailRoom, setSelectedClassDetailRoom] = useState<string | null>(null);
   const [contactStudent, setContactStudent] = useState<RosterStudent | null>(null);
   const [search, setSearch] = useState('');
   const [banner, setBanner] = useState<{ type: 'ok' | 'error'; text: string } | null>(null);
@@ -601,6 +602,7 @@ export default function TeacherPortalPage() {
       portalName="Teacher"
       roleBadge="Teacher"
       playfulFont
+      hideRightHeaderIcon
       searchPlaceholder="Find a child..."
       searchValue={search}
       onSearchChange={setSearch}
@@ -713,7 +715,10 @@ export default function TeacherPortalPage() {
             ))}
             <button
               type="button"
-              onClick={() => setTeacherView('classes')}
+              onClick={() => {
+                setSelectedClassDetailRoom(null);
+                setTeacherView('classes');
+              }}
               className={`mt-2 flex w-full items-center justify-between rounded-2xl px-3.5 py-2.5 text-left text-sm transition ${
                 teacherView === 'classes'
                   ? 'bg-gemini-pill text-gemini-pillText font-medium'
@@ -886,38 +891,71 @@ export default function TeacherPortalPage() {
         </div>
       ) : teacherView === 'classes' ? (
         <div className="space-y-5">
-          <div className="hero-banner-gradient flex flex-wrap items-center justify-between gap-4 rounded-3xl border border-gemini-border p-6">
-            <div>
-              <h1 className="text-2xl font-bold tracking-tight text-gemini-text">
-                Classes &amp; Student Directory
+          {!selectedClassDetailRoom ? (
+            <>
+              <h1 className="google-sans-flex text-2xl font-normal text-gemini-text">
+                Classes
               </h1>
-              <p className="mt-1 text-xs text-gemini-muted">
-                Select a class to view class details, student roster, and call parents directly.
-              </p>
-            </div>
-            <div className="flex flex-wrap gap-2">
-              {rooms.map((rm) => (
-                <button
-                  key={rm}
-                  type="button"
-                  onClick={() => {
-                    setActiveRoom(rm);
-                    setActiveRoomId(roomIdMap[rm] ?? null);
-                  }}
-                  className={`rounded-full px-4 py-2 text-xs font-semibold transition ${
-                    activeRoom === rm
-                      ? 'bg-gemini-pill text-white shadow-sm'
-                      : 'border border-gemini-border bg-gemini-elevated text-gemini-text hover:bg-gemini-hover'
-                  }`}
-                >
-                  {rm}
-                </button>
-              ))}
-            </div>
-          </div>
 
-          {(() => {
-            const meta = roomMetaMap[activeRoom];
+              <div className="grid gap-3 sm:grid-cols-2">
+                {rooms
+                  .filter((rm) => {
+                    const q = search.trim().toLowerCase();
+                    if (!q) return true;
+                    const meta = roomMetaMap[rm];
+                    return (
+                      rm.toLowerCase().includes(q) ||
+                      (meta?.classCode ?? '').toLowerCase().includes(q) ||
+                      (meta?.ageBand ?? '').toLowerCase().includes(q)
+                    );
+                  })
+                  .map((rm) => {
+                    const meta = roomMetaMap[rm];
+                    return (
+                      <button
+                        key={rm}
+                        type="button"
+                        onClick={() => {
+                          setActiveRoom(rm);
+                          setActiveRoomId(roomIdMap[rm] ?? null);
+                          setSelectedClassDetailRoom(rm);
+                        }}
+                        className="rounded-3xl border border-gemini-border bg-gemini-elevated p-5 text-left shadow-[var(--card-shadow)] transition hover:border-gemini-primary hover:bg-gemini-surfaceAlt"
+                      >
+                        <div className="flex flex-wrap items-center justify-between gap-2">
+                          <div className="flex flex-wrap items-center gap-2">
+                            <span className="text-base font-bold text-gemini-text">{rm}</span>
+                            {meta?.ageBand && (
+                              <span className="rounded-full bg-gemini-pill px-2.5 py-0.5 text-[11px] font-medium text-gemini-pillText">
+                                {meta.ageBand}
+                              </span>
+                            )}
+                          </div>
+                          {meta?.classCode && (
+                            <span className="rounded-full bg-gemini-surface px-2.5 py-0.5 font-mono text-xs font-semibold text-gemini-primary">
+                              {meta.classCode}
+                            </span>
+                          )}
+                        </div>
+                        <div className="mt-3 flex items-center justify-between border-t border-gemini-border/60 pt-2.5 text-xs text-gemini-muted">
+                          <span>{meta?.maxRatio ? `Max Ratio 1:${meta.maxRatio}` : 'Classroom Roster'}</span>
+                          <span className="inline-flex items-center gap-0.5 font-semibold text-gemini-primary">
+                            Open <Icon name="chevron_right" size={16} />
+                          </span>
+                        </div>
+                      </button>
+                    );
+                  })}
+                {rooms.length === 0 && (
+                  <div className="rounded-3xl border border-gemini-border bg-gemini-elevated p-6 text-center text-xs text-gemini-muted sm:col-span-2">
+                    No classes assigned yet.
+                  </div>
+                )}
+              </div>
+            </>
+          ) : (
+            (() => {
+            const meta = roomMetaMap[selectedClassDetailRoom];
             const classCheckedIn = roster.filter((s) => s.status === 'Checked In').length;
             const classCheckedOut = roster.filter((s) => s.status === 'Checked Out').length;
             const classAllergies = roster.filter((s) => s.allergies.length > 0).length;
@@ -928,16 +966,26 @@ export default function TeacherPortalPage() {
               <>
                 <div className="rounded-3xl border border-gemini-border bg-gemini-elevated p-5">
                   <div className="flex flex-wrap items-center justify-between gap-3 border-b border-gemini-border pb-4">
-                    <div>
-                      <h2 className="text-lg font-bold text-gemini-text">{activeRoom || 'Select a Class'}</h2>
-                      <div className="mt-1 flex flex-wrap items-center gap-2 text-xs text-gemini-muted">
-                        {meta?.ageBand && <span>Age Band: {meta.ageBand}</span>}
-                        {meta?.classCode && (
-                          <span className="rounded-full bg-purple-500/10 px-2.5 py-0.5 font-mono font-semibold text-purple-700 dark:text-purple-300">
-                            Code: {meta.classCode}
-                          </span>
-                        )}
-                        {meta?.maxRatio && <span>Max Ratio: 1:{meta.maxRatio}</span>}
+                    <div className="flex items-center gap-3">
+                      <button
+                        type="button"
+                        onClick={() => setSelectedClassDetailRoom(null)}
+                        aria-label="Back to Classes"
+                        className="flex h-9 w-9 shrink-0 items-center justify-center rounded-full border border-gemini-border bg-gemini-surface hover:bg-gemini-hover"
+                      >
+                        <Icon name="arrow_back" size={18} />
+                      </button>
+                      <div>
+                        <h2 className="text-lg font-bold text-gemini-text">{selectedClassDetailRoom}</h2>
+                        <div className="mt-1 flex flex-wrap items-center gap-2 text-xs text-gemini-muted">
+                          {meta?.ageBand && <span>Age Band: {meta.ageBand}</span>}
+                          {meta?.classCode && (
+                            <span className="rounded-full bg-purple-500/10 px-2.5 py-0.5 font-mono font-semibold text-purple-700 dark:text-purple-300">
+                              Code: {meta.classCode}
+                            </span>
+                          )}
+                          {meta?.maxRatio && <span>Max Ratio: 1:{meta.maxRatio}</span>}
+                        </div>
                       </div>
                     </div>
                     <button
@@ -1018,7 +1066,8 @@ export default function TeacherPortalPage() {
                 </div>
               </>
             );
-          })()}
+          })()
+          )}
         </div>
       ) : teacherView === 'media' ? (
         <MediaMasonryGallery

@@ -152,7 +152,7 @@ export default function SuperAdminPage() {
     setTimeout(() => setCopiedCode((prev) => (prev === code ? null : prev)), 2000);
   };
   const [tab, setTab] = useState<SuperTab>('overview');
-  const [msgChannel, setMsgChannel] = useState<'parent' | 'staff'>('parent');
+  const [msgChannel, setMsgChannel] = useState<'parent' | 'staff' | 'parentTeacher' | 'class'>('parent');
   const [selectedSchoolId, setSelectedSchoolId] = useState<string | null>(null);
   const [schoolDetailTab, setSchoolDetailTab] = useState<'rooms' | 'students' | 'parents' | 'staff'>('rooms');
   const [selectedSuperRoomId, setSelectedSuperRoomId] = useState<string | null>(null);
@@ -2143,7 +2143,7 @@ export default function SuperAdminPage() {
             <div>
               <h1 className="google-sans-flex text-2xl font-normal">Messaging</h1>
               <p className="text-xs text-gemini-muted">
-                Chat directly with Parents or Teachers.
+                Chat one to one with parents and teachers, follow parent ↔ teacher chats, or message a whole class.
               </p>
             </div>
             <div className="flex gap-1.5 rounded-full bg-gemini-surface p-1">
@@ -2169,13 +2169,43 @@ export default function SuperAdminPage() {
               >
                 Teacher
               </button>
+              <button
+                type="button"
+                onClick={() => setMsgChannel('parentTeacher')}
+                className={`rounded-full px-4 py-1.5 text-xs font-semibold transition ${
+                  msgChannel === 'parentTeacher'
+                    ? 'bg-gemini-pill text-gemini-pillText shadow-sm'
+                    : 'text-gemini-muted hover:text-gemini-text'
+                }`}
+              >
+                Parent ↔ Teacher
+              </button>
+              <button
+                type="button"
+                onClick={() => setMsgChannel('class')}
+                className={`rounded-full px-4 py-1.5 text-xs font-semibold transition ${
+                  msgChannel === 'class'
+                    ? 'bg-gemini-pill text-gemini-pillText shadow-sm'
+                    : 'text-gemini-muted hover:text-gemini-text'
+                }`}
+              >
+                Class Groups
+              </button>
             </div>
           </div>
 
           <div className="flex min-h-0 flex-1 overflow-hidden border-t border-gemini-border">
             <StaffChatInbox
               mode="ADMIN"
-              channel={msgChannel === 'parent' ? 'PARENT' : 'STAFF'}
+              channel={
+                msgChannel === 'parent'
+                  ? 'PARENT'
+                  : msgChannel === 'staff'
+                    ? 'STAFF'
+                    : msgChannel === 'parentTeacher'
+                      ? 'PARENT_TEACHER'
+                      : 'CLASS'
+              }
               searchQuery={search}
             />
           </div>

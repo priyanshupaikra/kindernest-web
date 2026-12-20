@@ -251,11 +251,11 @@ export class PaymentLinksService {
     }
   }
 
-  async createOrder(token: string, invoiceId: string, amountMinor?: number) {
+  async createOrder(token: string, invoiceId: string, amountMinor?: number, returnUrl?: string) {
     const claims = this.claimsOrThrow(token);
     const ctx = await this.payerContext(claims);
     await this.assertInvoiceBelongs(ctx, claims, invoiceId);
-    return this.billing.createPaymentOrder(ctx, invoiceId, amountMinor);
+    return this.billing.createPaymentOrder(ctx, invoiceId, amountMinor, returnUrl);
   }
 
   async verify(
@@ -268,6 +268,12 @@ export class PaymentLinksService {
     await this.assertInvoiceBelongs(ctx, claims, invoiceId);
     // Cashfree order ids are minted as cf_<first 12 hex of invoice id>_<ts>; refuse an order
     // that was created for a different invoice so a paid order can't settle another invoice.
+    if (input.txnid) {
+      // PayU transaction ids are minted as pu<first 12 hex of invoice id><ts>.
+      if (!input.txnid.startsWith(`pu${invoiceId.replace(/-/g, '').slice(0, 12)}`)) {
+        throw new ApiException(HttpStatus.BAD_REQUEST, 'VALIDATION_ERROR', 'Order does not match this invoice.');
+      }
+    }
     if (input.order_id && input.gateway !== 'razorpay') {
       const prefix = `cf_${invoiceId.replace(/-/g, '').slice(0, 12)}_`;
       if (!input.order_id.startsWith(prefix)) {

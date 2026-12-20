@@ -15,7 +15,7 @@ import { Icon } from './Icon';
 
 interface StaffChatInboxProps {
   mode: 'ADMIN' | 'TEACHER';
-  channel?: 'ALL' | 'PARENT' | 'STAFF';
+  channel?: 'ALL' | 'PARENT' | 'PARENT_TEACHER' | 'STAFF' | 'CLASS';
   searchQuery?: string;
 }
 
@@ -32,6 +32,32 @@ function parseChatBody(body: string): { photoUrl: string | null; text: string } 
   return { photoUrl: null, text: body };
 }
 
+/**
+ * Which admin tab a thread belongs to:
+ *  PARENT          - admin <-> parent, one to one
+ *  PARENT_TEACHER  - parent <-> teacher chat (admin can read and reply)
+ *  STAFF           - admin <-> teacher, one to one
+ *  CLASS           - class group: admin + teachers + parents of that class
+ */
+function threadChannel(t: {
+  kind: 'ADMIN' | 'TEACHER' | 'STAFF' | 'CLASS';
+  recipient_type?: 'PARENT' | 'STAFF' | 'ADMIN' | 'CLASS';
+}): 'PARENT' | 'PARENT_TEACHER' | 'STAFF' | 'CLASS' {
+  if (t.recipient_type === 'CLASS' || t.kind === 'CLASS') return 'CLASS';
+  if (t.recipient_type === 'STAFF' || t.recipient_type === 'ADMIN') return 'STAFF';
+  return t.kind === 'ADMIN' ? 'PARENT' : 'PARENT_TEACHER';
+}
+
+function threadIcon(recipientType?: 'PARENT' | 'STAFF' | 'ADMIN' | 'CLASS') {
+  return recipientType === 'STAFF'
+    ? 'badge'
+    : recipientType === 'ADMIN'
+      ? 'admin_panel_settings'
+      : recipientType === 'CLASS'
+        ? 'groups'
+        : 'family_restroom';
+}
+
 export function StaffChatInbox({ mode, channel = 'ALL', searchQuery = '' }: StaffChatInboxProps) {
   const roleOverride: PortalRole = mode === 'ADMIN' ? 'BRANCH_ADMIN' : 'TEACHER';
   const [selectedThreadId, setSelectedThreadId] = useState<string | null>(null);
@@ -45,8 +71,8 @@ export function StaffChatInbox({ mode, channel = 'ALL', searchQuery = '' }: Staf
       apiFetch<{
         threads: Array<{
           id: string;
-          kind: 'ADMIN' | 'TEACHER' | 'STAFF';
-          recipient_type?: 'PARENT' | 'STAFF' | 'ADMIN';
+          kind: 'ADMIN' | 'TEACHER' | 'STAFF' | 'CLASS';
+          recipient_type?: 'PARENT' | 'STAFF' | 'ADMIN' | 'CLASS';
           student_name?: string | null;
           room_name?: string | null;
           guardian_names?: string | null;
@@ -64,11 +90,7 @@ export function StaffChatInbox({ mode, channel = 'ALL', searchQuery = '' }: Staf
   const channelThreads =
     channel === 'ALL'
       ? rawThreads
-      : rawThreads.filter((t) =>
-          channel === 'STAFF'
-            ? t.recipient_type === 'STAFF'
-            : (t.recipient_type ?? 'PARENT') === 'PARENT',
-        );
+      : rawThreads.filter((t) => threadChannel(t) === channel);
   const allThreads = [...channelThreads].sort((a, b) => {
     const aTime = new Date(a.last_message_at || a.messages?.[0]?.createdAt || 0).getTime();
     const bTime = new Date(b.last_message_at || b.messages?.[0]?.createdAt || 0).getTime();
@@ -187,10 +209,12 @@ export function StaffChatInbox({ mode, channel = 'ALL', searchQuery = '' }: Staf
           <h2 className="google-sans-flex text-lg font-bold text-gemini-text">
             {mode === 'ADMIN'
               ? channel === 'STAFF'
-                ? 'Teacher'
-                : channel === 'PARENT'
-                  ? 'Parent Chats'
-                  : 'Admin Chats'
+                ? 'Teachers'
+                : channel === 'CLASS'
+                  ? 'Class Groups'
+                  : channel === 'PARENT_TEACHER'
+                    ? 'Parent ↔ Teacher'
+                    : 'Parents'
               : 'Chats'}
           </h2>
         </div>
@@ -203,8 +227,12 @@ export function StaffChatInbox({ mode, channel = 'ALL', searchQuery = '' }: Staf
                 : mode === 'ADMIN'
                   ? channel === 'STAFF'
                     ? 'No teachers found.'
-                    : 'No parent chats yet.'
-                  : 'No Teacher chats yet.'}
+                    : channel === 'CLASS'
+                      ? 'No class groups yet.'
+                      : channel === 'PARENT_TEACHER'
+                        ? 'No parent ↔ teacher chats yet.'
+                        : 'No parent chats yet.'
+                  : 'No chats yet.'}
             </div>
           ) : (
             threads.map((t) => {
@@ -228,13 +256,7 @@ export function StaffChatInbox({ mode, channel = 'ALL', searchQuery = '' }: Staf
                     }`}
                   >
                     <Icon
-                      name={
-                        t.recipient_type === 'STAFF'
-                          ? 'badge'
-                          : t.recipient_type === 'ADMIN'
-                            ? 'admin_panel_settings'
-                            : 'family_restroom'
-                      }
+                      name={threadIcon(t.recipient_type)}
                       size={20}
                     />
                   </div>
@@ -244,7 +266,7 @@ export function StaffChatInbox({ mode, channel = 'ALL', searchQuery = '' }: Staf
                         {t.student_name || 'Family Chat'}
                       </span>
                       <div className="flex shrink-0 items-center gap-1">
-                        {mode === 'ADMIN' && t.recipient_type !== 'STAFF' && (
+                        {mode === 'ADMIN' && t.recipient_type !== 'STAFF' && t.recipient_type !== 'CLASS' && (
                           <span
                             className={`rounded-full px-1.5 py-0.5 text-[10px] font-medium ${
                               isSelected
@@ -300,13 +322,7 @@ export function StaffChatInbox({ mode, channel = 'ALL', searchQuery = '' }: Staf
               <div className="flex items-center gap-3">
                 <div className="flex h-10 w-10 items-center justify-center rounded-full bg-gemini-surface text-gemini-primary">
                   <Icon
-                    name={
-                      activeThread.recipient_type === 'STAFF'
-                        ? 'badge'
-                        : activeThread.recipient_type === 'ADMIN'
-                          ? 'admin_panel_settings'
-                          : 'family_restroom'
-                    }
+                    name={threadIcon(activeThread.recipient_type)}
                     size={20}
                   />
                 </div>
@@ -316,13 +332,17 @@ export function StaffChatInbox({ mode, channel = 'ALL', searchQuery = '' }: Staf
                     {activeThread.room_name ? ` · ${activeThread.room_name}` : ''}
                   </div>
                   <div className="text-[11px] text-emerald-600 dark:text-emerald-400">
-                    {activeThread.recipient_type === 'STAFF'
-                      ? 'Admin ↔ Teacher'
-                      : activeThread.recipient_type === 'ADMIN'
-                        ? 'School Admin ↔ Teacher'
-                        : mode === 'ADMIN'
-                          ? 'Admin ↔ Both Parents'
-                          : 'Teacher ↔ Both Parents'}
+                    {activeThread.recipient_type === 'CLASS'
+                      ? 'Class group · Admin, Teachers & Parents'
+                      : activeThread.recipient_type === 'STAFF'
+                        ? 'Admin ↔ Teacher'
+                        : activeThread.recipient_type === 'ADMIN'
+                          ? 'School Admin ↔ Teacher'
+                          : activeThread.kind === 'ADMIN'
+                            ? 'Admin ↔ Parents (private)'
+                            : mode === 'ADMIN'
+                              ? 'Parents ↔ Teacher · Admin can reply'
+                              : 'Teacher ↔ Parents · Admin can see'}
                   </div>
                 </div>
               </div>

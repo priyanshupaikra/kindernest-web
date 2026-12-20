@@ -4,6 +4,7 @@ import { useRouter } from 'next/navigation';
 import React, { useState } from 'react';
 import { Icon } from '../../components/Icon';
 import { useTheme } from '../../components/Providers';
+import { TeddyBear } from '../../components/TeddyBear';
 import { apiFetch, PortalRole, setSession } from '../../lib/api';
 
 function decodeJwtPayload(token: string): {
@@ -30,6 +31,7 @@ export default function LoginPage() {
   const [email, setEmail] = useState('');
   const [password, setPassword] = useState('');
   const [showPassword, setShowPassword] = useState(false);
+  const [passwordFocused, setPasswordFocused] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [loading, setLoading] = useState(false);
 
@@ -153,17 +155,11 @@ export default function LoginPage() {
         <div>
           {/* Centered Logo + Welcome! */}
           <div className="flex flex-col items-center text-center">
-            <div className="flex items-center gap-3">
-              <img
-                src="/icons/app_icon.png"
-                alt="Kindernest"
-                className="h-14 w-14 rounded-2xl object-contain"
-              />
-              <span className="google-sans-flex text-3xl font-bold tracking-tight text-gemini-primary">
-                Kindernest
-              </span>
-            </div>
-            <h1 className="google-sans-flex mt-5 text-2xl font-bold tracking-tight text-gemini-text">
+            <TeddyBear
+              className="relative z-0 h-56 w-56"
+              closeEyes={signInMethod === 'EMAIL' && tab === 'SIGN_IN' && passwordFocused && !showPassword}
+            />
+            <h1 className="google-sans-flex mt-2 text-2xl font-bold tracking-tight text-gemini-text">
               Welcome!
             </h1>
           </div>
@@ -267,6 +263,8 @@ export default function LoginPage() {
                       placeholder="Password"
                       value={password}
                       onChange={(e) => setPassword(e.target.value)}
+                      onFocus={() => setPasswordFocused(true)}
+                      onBlur={() => setPasswordFocused(false)}
                       className="w-full rounded-2xl border border-gemini-border bg-gemini-bg py-3 pl-4 pr-11 text-sm focus:border-gemini-primary focus:outline-none"
                     />
                     <button
@@ -364,19 +362,15 @@ export default function LoginPage() {
               </div>
             )
           ) : (
-            <div className="mt-7 space-y-3">
-              <p className="text-center text-xs leading-relaxed text-gemini-muted">
-                Accounts for teachers and parents are created by your school administrator. Want to
-                bring Kindernest to your school?
-              </p>
+            <div className="mt-7">
               <a
-                href="https://xorbay.com/contact/"
+                href="https://kindernest-marketing.vercel.app/"
                 target="_blank"
                 rel="noopener noreferrer"
                 className="flex min-h-[44px] w-full items-center rounded-full border border-gemini-border bg-gemini-bg px-4 text-sm font-medium text-gemini-text transition hover:bg-gemini-hover"
               >
                 <Icon name="support_agent" size={18} className="text-gemini-text" />
-                <span className="flex-1 text-center pr-[18px]">Register with Kindernest</span>
+                <span className="flex-1 text-center pr-[18px]">Contact with Kindernest</span>
               </a>
             </div>
           )}
@@ -387,7 +381,7 @@ export default function LoginPage() {
       {/* Footer link outside card */}
       <div className="mt-5 text-center">
         <a
-          href="https://xorbay.com/contact/"
+          href="https://kindernest-marketing.vercel.app/"
           target="_blank"
           rel="noopener noreferrer"
           aria-label="Contact Us / Support (opens in a new tab)"

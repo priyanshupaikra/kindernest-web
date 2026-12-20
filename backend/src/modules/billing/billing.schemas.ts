@@ -46,6 +46,8 @@ export const CollectInvoiceSchema = z.object({
 
 export const CreateRazorpayOrderSchema = z.object({
   amount_minor: z.number().int().positive().optional(),
+  /** Where PayU should send the browser back to (hosted-checkout gateways only). */
+  return_url: z.string().url().max(500).optional(),
 });
 
 export const VerifyRazorpayPaymentSchema = z.object({
@@ -56,7 +58,8 @@ export const VerifyRazorpayPaymentSchema = z.object({
 });
 
 export const VerifyPaymentSchema = z.object({
-  gateway: z.enum(['cashfree', 'razorpay']).optional(),
+  gateway: z.enum(['cashfree', 'razorpay', 'payu']).optional(),
+  txnid: z.string().min(1).max(100).optional(),
   order_id: z.string().min(1).optional(),
   razorpay_order_id: z.string().min(1).optional(),
   razorpay_payment_id: z.string().min(1).optional(),
@@ -79,7 +82,7 @@ export const UpdateInvoiceAmountSchema = z.object({
 });
 
 export const GatewaySettingsSchema = z.object({
-  active: z.enum(['cashfree', 'razorpay']).optional(),
+  active: z.enum(['cashfree', 'razorpay', 'payu']).optional(),
   cashfree: z
     .object({
       app_id: z.string().trim().min(3).max(120),
@@ -91,6 +94,13 @@ export const GatewaySettingsSchema = z.object({
     .object({
       key_id: z.string().trim().min(3).max(120),
       key_secret: z.string().trim().min(8).max(300).optional(),
+    })
+    .optional(),
+  payu: z
+    .object({
+      merchant_key: z.string().trim().min(3).max(120),
+      salt: z.string().trim().min(8).max(300).optional(),
+      env: z.enum(['test', 'production']).default('test'),
     })
     .optional(),
 });

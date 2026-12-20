@@ -43,6 +43,7 @@ type AdminTab =
   | 'schedules'
   | 'menus'
   | 'settings'
+  | 'gateways'
   | 'broadcast'
   | 'announcements'
   | 'billing'
@@ -288,7 +289,7 @@ export default function AdminPortalPage() {
   }, [openExpenseMenuId]);
   const [modal, setModal] = useState<AdminModal>(null);
   const [actionToast, setActionToast] = useState<string | null>(null);
-  const [adminMsgTab, setAdminMsgTab] = useState<'parent' | 'staff'>('parent');
+  const [adminMsgTab, setAdminMsgTab] = useState<'parent' | 'staff' | 'parentTeacher' | 'class'>('parent');
   const [attendancePeriod, setAttendancePeriod] = useState<'week' | 'month' | 'term'>('week');
 
   const [localInquiries, setLocalInquiries] = useState<InquiryItem[]>([]);
@@ -626,8 +627,16 @@ export default function AdminPortalPage() {
   ) => {
     setPayingInvoiceId(invoiceId);
     try {
+      const activeGw = await apiFetch<{ gateway: 'cashfree' | 'razorpay' | 'payu' | null }>(
+        '/billing/gateway',
+        { roleOverride: 'BRANCH_ADMIN' },
+      );
+      if (activeGw.gateway === 'payu') {
+        notify('PayU payments are completed by the parent in their own app. Record cash or offline payments here instead.');
+        return;
+      }
       const order = await apiFetch<{
-        gateway: 'cashfree' | 'razorpay';
+        gateway: 'cashfree' | 'razorpay' | 'payu';
         mode?: 'sandbox' | 'production';
         order_id: string;
         payment_session_id?: string;
@@ -1540,6 +1549,7 @@ export default function AdminPortalPage() {
     { id: 'broadcast', label: 'Messaging', icon: 'chat_bubble_outline' },
     { id: 'announcements', label: 'Broadcast', icon: 'campaign' },
     { id: 'billing', label: 'Fee Collect', icon: 'payments', count: invoices.length },
+    { id: 'gateways', label: 'Payment Gateway', icon: 'account_balance' },
     { id: 'expenses', label: 'Expenses', icon: 'account_balance_wallet' },
     { id: 'paperwork', label: 'Paperwork', icon: 'folder_open' },
     { id: 'admissions', label: 'Enquiry', icon: 'group_add', count: inquiries.length },
@@ -4127,7 +4137,7 @@ export default function AdminPortalPage() {
             <div>
               <h1 className="google-sans-flex text-2xl font-normal">Messaging</h1>
               <p className="text-xs text-gemini-muted">
-                Chat directly with Parents or Teachers.
+                Chat one to one with parents and teachers, follow parent ↔ teacher chats, or message a whole class.
               </p>
             </div>
             <div className="flex gap-1.5 rounded-full bg-gemini-surface p-1">
@@ -4153,13 +4163,43 @@ export default function AdminPortalPage() {
               >
                 Teacher
               </button>
+              <button
+                type="button"
+                onClick={() => setAdminMsgTab('parentTeacher')}
+                className={`rounded-full px-4 py-1.5 text-xs font-semibold transition ${
+                  adminMsgTab === 'parentTeacher'
+                    ? 'bg-gemini-pill text-gemini-pillText shadow-sm'
+                    : 'text-gemini-muted hover:text-gemini-text'
+                }`}
+              >
+                Parent ↔ Teacher
+              </button>
+              <button
+                type="button"
+                onClick={() => setAdminMsgTab('class')}
+                className={`rounded-full px-4 py-1.5 text-xs font-semibold transition ${
+                  adminMsgTab === 'class'
+                    ? 'bg-gemini-pill text-gemini-pillText shadow-sm'
+                    : 'text-gemini-muted hover:text-gemini-text'
+                }`}
+              >
+                Class Groups
+              </button>
             </div>
           </div>
 
           <div className="flex min-h-0 flex-1 overflow-hidden border-t border-gemini-border">
             <StaffChatInbox
               mode="ADMIN"
-              channel={adminMsgTab === 'parent' ? 'PARENT' : 'STAFF'}
+              channel={
+                adminMsgTab === 'parent'
+                  ? 'PARENT'
+                  : adminMsgTab === 'staff'
+                    ? 'STAFF'
+                    : adminMsgTab === 'parentTeacher'
+                      ? 'PARENT_TEACHER'
+                      : 'CLASS'
+              }
               searchQuery={search}
             />
           </div>
@@ -5859,7 +5899,11 @@ export default function AdminPortalPage() {
         </form>
       )}
 
-      {tab === 'settings' && <PaymentGatewaySettings notify={notify} />}
+      {tab === 'gateways' && (
+        <div className="px-4 pb-8 sm:px-6">
+          <PaymentGatewaySettings notify={notify} />
+        </div>
+      )}
 
       {tab === 'expenses' && (() => {
         const now = new Date();

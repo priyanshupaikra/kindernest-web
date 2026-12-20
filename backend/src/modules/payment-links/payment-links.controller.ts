@@ -11,10 +11,12 @@ const CreateLinkSchema = z.object({ send_notification: z.boolean().default(false
 const OrderSchema = z.object({
   invoice_id: z.string().uuid(),
   amount_minor: z.number().int().positive().optional(),
+  return_url: z.string().url().max(500).optional(),
 });
 const VerifySchema = z.object({
   invoice_id: z.string().uuid(),
-  gateway: z.enum(['cashfree', 'razorpay']).optional(),
+  gateway: z.enum(['cashfree', 'razorpay', 'payu']).optional(),
+  txnid: z.string().min(1).max(100).optional(),
   order_id: z.string().min(1).optional(),
   razorpay_order_id: z.string().min(1).optional(),
   razorpay_payment_id: z.string().min(1).optional(),
@@ -50,7 +52,7 @@ export class PaymentLinksController {
     @Param('token') token: string,
     @Body(new ZodValidationPipe(OrderSchema)) body: z.infer<typeof OrderSchema>,
   ) {
-    return this.links.createOrder(token, body.invoice_id, body.amount_minor);
+    return this.links.createOrder(token, body.invoice_id, body.amount_minor, body.return_url);
   }
 
   @Public()

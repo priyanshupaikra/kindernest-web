@@ -1,12 +1,13 @@
 import { NotificationAudienceRole } from './notification-events';
 import { PublishNotificationInput } from './notification-publisher.service';
 
-type ThreadKind = 'TEACHER' | 'STAFF' | 'ADMIN';
+type ThreadKind = 'TEACHER' | 'STAFF' | 'ADMIN' | 'CLASS';
 
 const STAFF_ROLE_BY_THREAD_KIND: Record<ThreadKind, NotificationAudienceRole[]> = {
   TEACHER: ['TEACHER', 'BRANCH_ADMIN'],
   STAFF: ['STAFF', 'BRANCH_ADMIN'],
   ADMIN: ['BRANCH_ADMIN'],
+  CLASS: ['TEACHER', 'BRANCH_ADMIN'],
 };
 
 const preview = (text: string) => (text.length > 120 ? `${text.slice(0, 117)}...` : text);

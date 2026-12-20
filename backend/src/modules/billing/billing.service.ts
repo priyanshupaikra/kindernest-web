@@ -1,3 +1,4 @@
+import { createHash } from 'node:crypto';
 import { HttpStatus, Injectable, Optional } from '@nestjs/common';
 import { InvoiceStatus, LedgerEntryType } from '@prisma/client';
 import { createHmac, randomUUID, timingSafeEqual } from 'node:crypto';
@@ -439,8 +440,16 @@ export class BillingService {
     return outcome;
   }
 
-  getActiveGateway(ctx: TenantContext): Promise<'cashfree' | 'razorpay'> {
+  getActiveGateway(ctx: TenantContext): Promise<'cashfree' | 'razorpay' | 'payu' | null> {
     return this.gateways.activeFor(ctx);
+  }
+
+  private notConfigured(): ApiException {
+    return new ApiException(
+      HttpStatus.BAD_REQUEST,
+      'VALIDATION_ERROR',
+      'Online payments are not set up for this school yet. Please contact the school.',
+    );
   }
 
   private async getCashfreeConfig(
@@ -457,8 +466,17 @@ export class BillingService {
     return cf;
   }
 
-  async createPaymentOrder(ctx: TenantContext, invoiceId: string, amountMinor?: number) {
+  async createPaymentOrder(
+    ctx: TenantContext,
+    invoiceId: string,
+    amountMinor?: number,
+    returnUrl?: string,
+  ) {
     const gateway = await this.getActiveGateway(ctx);
+    if (!gateway) throw this.notConfigured();
+    if (gateway === 'payu') {
+      return this.createPayuOrder(ctx, invoiceId, amountMinor, returnUrl);
+    }
     if (gateway === 'cashfree') {
       return this.createCashfreeOrder(ctx, invoiceId, amountMinor);
     }
@@ -470,7 +488,8 @@ export class BillingService {
     ctx: TenantContext,
     invoiceId: string,
     input: {
-      gateway?: 'cashfree' | 'razorpay';
+      gateway?: 'cashfree' | 'razorpay' | 'payu';
+      txnid?: string;
       order_id?: string;
       razorpay_order_id?: string;
       razorpay_payment_id?: string;
@@ -479,6 +498,13 @@ export class BillingService {
     },
   ) {
     const gateway = input.gateway ?? (await this.getActiveGateway(ctx));
+    if (!gateway) throw this.notConfigured();
+    if (gateway === 'payu') {
+      if (!input.txnid) {
+        throw new ApiException(HttpStatus.BAD_REQUEST, 'VALIDATION_ERROR', 'txnid is required.');
+      }
+      return this.verifyPayuPayment(ctx, invoiceId, input.txnid);
+    }
     if (gateway === 'cashfree') {
       if (!input.order_id) {
         throw new ApiException(HttpStatus.BAD_REQUEST, 'VALIDATION_ERROR', 'order_id is required.');
@@ -498,6 +524,208 @@ export class BillingService {
       razorpay_signature: input.razorpay_signature,
       amount_minor: input.amount_minor,
     });
+  }
+
+  /**
+   * PayU hosted checkout: we sign the request with the school's own merchant key + salt and the
+   * browser posts the returned fields to PayU. Money goes straight to the school's PayU account.
+   */
+  async createPayuOrder(
+    ctx: TenantContext,
+    invoiceId: string,
+    amountMinor?: number,
+    returnUrl?: string,
+  ) {
+    const pu = await this.gateways.payuFor(ctx);
+    if (!pu) throw this.notConfigured();
+    if (!returnUrl) {
+      throw new ApiException(HttpStatus.BAD_REQUEST, 'VALIDATION_ERROR', 'return_url is required for PayU.');
+    }
+    return this.prisma.withTenantContext(ctx, async (tx) => {
+      const [invoice, payer] = await Promise.all([
+        tx.invoice.findFirst({
+          where: { id: invoiceId, organizationId: ctx.orgId },
+          include: { payments: true },
+        }),
+        tx.user.findUnique({
+          where: { id: ctx.userId },
+          select: { fullName: true, email: true, phone: true },
+        }),
+      ]);
+      if (!invoice) {
+        throw new ApiException(HttpStatus.NOT_FOUND, 'NOT_FOUND', 'Invoice not found.');
+      }
+      const paidSoFar = invoice.payments
+        .filter((p) => p.status === 'SETTLED')
+        .reduce((sum, p) => sum + Number(p.amountMinor), 0);
+      const remaining = Math.max(0, Number(invoice.totalMinor) - paidSoFar);
+      const orderAmountMinor = amountMinor ?? (remaining > 0 ? remaining : Number(invoice.totalMinor));
+      if (orderAmountMinor < 100) {
+        throw new ApiException(HttpStatus.BAD_REQUEST, 'VALIDATION_ERROR', 'Minimum payment amount is ₹1.');
+      }
+
+      const txnid = `pu${invoice.id.replace(/-/g, '').slice(0, 12)}${Date.now().toString(36)}`;
+      const amount = (orderAmountMinor / 100).toFixed(2);
+      const productinfo = 'School fee payment';
+      const firstname = (payer?.fullName || 'Parent').replace(/[^\w\s.-]/g, '').slice(0, 60) || 'Parent';
+      const email = payer?.email || 'parent@xorbay.com';
+      const phone = (payer?.phone || '').replace(/\D/g, '').slice(-10) || '9999999999';
+      const udf1 = invoice.id;
+      // sha512(key|txnid|amount|productinfo|firstname|email|udf1|udf2|udf3|udf4|udf5||||||salt)
+      const hash = createHash('sha512')
+        .update(
+          `${pu.merchantKey}|${txnid}|${amount}|${productinfo}|${firstname}|${email}|${udf1}||||||||||${pu.salt}`,
+        )
+        .digest('hex');
+
+      return {
+        gateway: 'payu' as const,
+        action_url: pu.paymentUrl,
+        txnid,
+        order_id: txnid,
+        amount_minor: orderAmountMinor,
+        currency: invoice.currency || 'INR',
+        invoice_id: invoice.id,
+        fields: {
+          key: pu.merchantKey,
+          txnid,
+          amount,
+          productinfo,
+          firstname,
+          email,
+          phone,
+          surl: returnUrl,
+          furl: returnUrl,
+          udf1,
+          hash,
+        },
+      };
+    });
+  }
+
+  /** Confirms the payment with PayU server-to-server (never trusts what the browser says). */
+  async verifyPayuPayment(ctx: TenantContext, invoiceId: string, txnid: string) {
+    const pu = await this.gateways.payuFor(ctx);
+    if (!pu) throw this.notConfigured();
+    const command = 'verify_payment';
+    const hash = createHash('sha512').update(`${pu.merchantKey}|${command}|${txnid}|${pu.salt}`).digest('hex');
+    const res = await fetch(pu.apiUrl, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/x-www-form-urlencoded' },
+      body: new URLSearchParams({ key: pu.merchantKey, command, var1: txnid, hash }).toString(),
+    });
+    const body = (await res.json().catch(() => ({}))) as {
+      status?: number;
+      msg?: string;
+      transaction_details?: Record<
+        string,
+        { status?: string; amt?: string; udf1?: string; mihpayid?: string }
+      >;
+    };
+    const txn = body.transaction_details?.[txnid];
+    if (!res.ok || !txn) {
+      throw new ApiException(
+        HttpStatus.BAD_GATEWAY,
+        'INTERNAL_ERROR',
+        body.msg || 'Unable to verify the PayU payment.',
+      );
+    }
+    if (txn.status !== 'success') {
+      throw new ApiException(
+        HttpStatus.BAD_REQUEST,
+        'VALIDATION_ERROR',
+        `Payment not completed (status: ${txn.status ?? 'unknown'}).`,
+      );
+    }
+    if (txn.udf1 && txn.udf1 !== invoiceId) {
+      throw new ApiException(HttpStatus.BAD_REQUEST, 'VALIDATION_ERROR', 'Payment does not belong to this invoice.');
+    }
+    const paidMinor = Math.round(Number(txn.amt ?? 0) * 100);
+    return this.settleOnlinePayment(ctx, invoiceId, txnid, paidMinor, 'PayU', 'PAYU_PAYMENT_VERIFIED');
+  }
+
+  /** Records a confirmed gateway payment against an invoice (idempotent per provider reference). */
+  private async settleOnlinePayment(
+    ctx: TenantContext,
+    invoiceId: string,
+    providerRef: string,
+    amountMinor: number,
+    label: string,
+    auditAction: string,
+  ) {
+    const outcome = await this.prisma.withTenantContext(ctx, async (tx) => {
+      const invoice = await tx.invoice.findFirst({
+        where: { id: invoiceId, organizationId: ctx.orgId },
+        include: { payments: true },
+      });
+      if (!invoice) {
+        throw new ApiException(HttpStatus.NOT_FOUND, 'NOT_FOUND', 'Invoice not found.');
+      }
+      const existing = invoice.payments.find((p) => p.providerRef === providerRef);
+      if (existing) {
+        return {
+          payment_id: existing.id,
+          status: existing.status,
+          amount_minor: Number(existing.amountMinor),
+          invoice: this.serializeInvoice(invoice),
+        };
+      }
+      const paidSoFar = invoice.payments
+        .filter((p) => p.status === 'SETTLED')
+        .reduce((sum, p) => sum + Number(p.amountMinor), 0);
+      const payMinor = BigInt(amountMinor);
+      const payment = await tx.payment.create({
+        data: {
+          organizationId: ctx.orgId,
+          branchId: invoice.branchId,
+          invoiceId: invoice.id,
+          payerId: ctx.userId,
+          amountMinor: payMinor,
+          providerRef,
+          status: 'SETTLED',
+        },
+      });
+      const nextStatus =
+        paidSoFar + Number(payMinor) >= Number(invoice.totalMinor)
+          ? InvoiceStatus.PAID
+          : InvoiceStatus.PARTIALLY_PAID;
+      const updated = await tx.invoice.update({
+        where: { id: invoice.id },
+        data: { status: nextStatus },
+        include: { lines: true, payments: true },
+      });
+      await tx.ledgerEntry.create({
+        data: {
+          organizationId: ctx.orgId,
+          branchId: invoice.branchId,
+          invoiceId: invoice.id,
+          payerId: ctx.userId,
+          entryType: LedgerEntryType.CREDIT,
+          amountMinor: payMinor,
+          currency: invoice.currency,
+          reason: `${label} payment (${providerRef})`,
+        },
+      });
+      await this.audit.logTx(tx, ctx, {
+        entityType: 'invoice',
+        entityId: invoice.id,
+        action: auditAction,
+        afterState: { payment_id: payment.id, order_id: providerRef, amount_minor: Number(payMinor) },
+      });
+      this.realtime.emit('invoice.updated', ctx.orgId, invoice.branchId, {
+        invoice_id: invoice.id,
+        status: updated.status,
+      });
+      return {
+        payment_id: payment.id,
+        status: payment.status,
+        amount_minor: Number(payment.amountMinor),
+        invoice_status: updated.status,
+        invoice: this.serializeInvoice(updated),
+      };
+    });
+    this.notifySettlement(outcome);
+    return outcome;
   }
 
   async createCashfreeOrder(ctx: TenantContext, invoiceId: string, amountMinor?: number) {

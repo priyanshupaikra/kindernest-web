@@ -10,6 +10,7 @@ import { MediaGalleryItem, MediaMasonryGallery } from '../../components/MediaMas
 import { NotebookShell } from '../../components/NotebookShell';
 import { apiFetch, getSession, uploadMediaFile } from '../../lib/api';
 import { openCashfreeCheckout } from '../../lib/cashfree';
+import { payuReturnUrl, submitPayuForm } from '../../lib/payu';
 import { openRazorpayCheckout } from '../../lib/razorpay';
 import {
   addPendingMessage,
@@ -31,7 +32,7 @@ export default function FamilyPortalPage() {
   const [allergens, setAllergens] = useState<string[]>([]);
   const [checkinPin, setCheckinPin] = useState<string | null>(null);
   const [toast, setToast] = useState<string | null>(null);
-  const [activeChannel, setActiveChannel] = useState<'ADMIN' | 'TEACHER_STAFF'>('TEACHER_STAFF');
+  const [activeChannel, setActiveChannel] = useState<'ADMIN' | 'TEACHER_STAFF' | 'CLASS'>('TEACHER_STAFF');
   const [feedFilter, setFeedFilter] = useState<'ALL' | 'PHOTOS' | 'VIDEOS'>('ALL');
   const [chatInput, setChatInput] = useState('');
   const [chatPhotoDraft, setChatPhotoDraft] = useState<string | null>(null);
@@ -134,9 +135,10 @@ export default function FamilyPortalPage() {
       apiFetch<{
         threads: Array<{
           id: string;
-          kind: 'ADMIN' | 'TEACHER' | 'STAFF';
+          kind: 'ADMIN' | 'TEACHER' | 'STAFF' | 'CLASS';
           studentId?: string | null;
           student_name?: string | null;
+          room_name?: string | null;
           messages?: Array<{ body: string; createdAt: string }>;
         }>;
       }>('/family/threads', { roleOverride: 'PARENT' }),
@@ -192,15 +194,19 @@ export default function FamilyPortalPage() {
   });
 
   const threadsList = threadsQuery.data?.threads ?? [];
+  const threadMatchesChannel = (t: (typeof threadsList)[number]) =>
+    activeChannel === 'ADMIN'
+      ? t.kind === 'ADMIN'
+      : activeChannel === 'CLASS'
+        ? t.kind === 'CLASS'
+        : t.kind === 'TEACHER' || t.kind === 'STAFF';
   const findChannelThread = (list: typeof threadsList) =>
     list.find(
       (t) =>
         (!primaryChild?.student_id || !t.studentId || t.studentId === primaryChild.student_id) &&
-        (activeChannel === 'ADMIN' ? t.kind === 'ADMIN' : t.kind === 'TEACHER' || t.kind === 'STAFF'),
+        threadMatchesChannel(t),
     ) ??
-    list.find((t) =>
-      activeChannel === 'ADMIN' ? t.kind === 'ADMIN' : t.kind === 'TEACHER' || t.kind === 'STAFF',
-    ) ??
+    list.find(threadMatchesChannel) ??
     null;
 
   const activeThread = findChannelThread(threadsList);
@@ -385,7 +391,7 @@ export default function FamilyPortalPage() {
           method: 'POST',
           roleOverride: 'PARENT',
           body: JSON.stringify({
-            topic: activeChannel === 'ADMIN' ? 'Admin' : 'Teacher',
+            topic: activeChannel === 'ADMIN' ? 'Admin' : activeChannel === 'CLASS' ? 'Class' : 'Teacher',
             body,
             client_msg_id: clientMsgId,
           }),
@@ -431,13 +437,20 @@ export default function FamilyPortalPage() {
   const gatewayQuery = useQuery({
     queryKey: ['family-billing-gateway'],
     queryFn: () =>
-      apiFetch<{ gateway: 'cashfree' | 'razorpay' }>('/family/billing/gateway', {
+      apiFetch<{ gateway: 'cashfree' | 'razorpay' | 'payu' | null }>('/family/billing/gateway', {
         roleOverride: 'PARENT',
       }),
     retry: false,
   });
-  const activeGateway = gatewayQuery.data?.gateway ?? 'cashfree';
-  const gatewayLabel = activeGateway === 'cashfree' ? 'Cashfree' : 'Razorpay';
+  const activeGateway = gatewayQuery.data?.gateway ?? null;
+  const gatewayLabel =
+    activeGateway === 'cashfree'
+      ? 'Cashfree'
+      : activeGateway === 'razorpay'
+        ? 'Razorpay'
+        : activeGateway === 'payu'
+          ? 'PayU'
+          : 'school gateway';
 
   const invoicesQuery = useQuery({
     queryKey: ['family-billing-invoices'],
@@ -484,6 +497,35 @@ export default function FamilyPortalPage() {
     setToast(msg);
     setTimeout(() => setToast(null), 3500);
   };
+
+  // Back from PayU's hosted checkout: confirm the payment with the API (which asks PayU directly).
+  useEffect(() => {
+    const params = new URLSearchParams(window.location.search);
+    const txnid = params.get('payu_txn');
+    if (!txnid) return;
+    const status = params.get('payu_status');
+    const invoiceId = params.get('payu_invoice');
+    window.history.replaceState(null, '', window.location.pathname);
+    setTab('billing');
+    if (status !== 'success' || !invoiceId) {
+      notify('Payment was not completed.');
+      return;
+    }
+    void (async () => {
+      try {
+        await apiFetch(`/family/billing/invoices/${invoiceId}/payment/verify`, {
+          method: 'POST',
+          roleOverride: 'PARENT',
+          body: JSON.stringify({ gateway: 'payu', txnid }),
+        });
+        await invoicesQuery.refetch();
+        notify('Payment successful!');
+      } catch (err) {
+        notify(err instanceof Error ? err.message : 'Could not confirm the payment.');
+      }
+    })();
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, []);
 
   const pickupsQuery = useQuery({
     queryKey: ['family-pickups', primaryChild?.student_id],
@@ -1168,20 +1210,29 @@ export default function FamilyPortalPage() {
           setPayingRzp(true);
           try {
             const order = await apiFetch<{
-              gateway: 'cashfree' | 'razorpay';
+              gateway: 'cashfree' | 'razorpay' | 'payu';
               mode?: 'sandbox' | 'production';
               order_id: string;
               payment_session_id?: string;
               amount_minor: number;
               currency: string;
               key_id?: string;
+              action_url?: string;
+              fields?: Record<string, string>;
             }>(`/family/billing/invoices/${invoiceId}/payment/order`, {
               method: 'POST',
               roleOverride: 'PARENT',
-              body: JSON.stringify({ amount_minor: amountMinor }),
+              body: JSON.stringify({
+                amount_minor: amountMinor,
+                ...(activeGateway === 'payu' ? { return_url: payuReturnUrl() } : {}),
+              }),
             });
 
-            if (order.gateway === 'cashfree') {
+            if (order.gateway === 'payu') {
+              // Leaves the page for PayU; we confirm the payment when PayU sends the parent back.
+              submitPayuForm(order.action_url!, order.fields!);
+              return;
+            } else if (order.gateway === 'cashfree') {
               await openCashfreeCheckout({
                 paymentSessionId: order.payment_session_id!,
                 mode: order.mode ?? 'sandbox',
@@ -1476,6 +1527,7 @@ export default function FamilyPortalPage() {
         const displayedMessages = liveMessages ?? chatMessages;
         const adminThread = threadsList.find((t) => t.kind === 'ADMIN');
         const teacherThread = threadsList.find((t) => t.kind === 'TEACHER' || t.kind === 'STAFF');
+        const classThread = threadsList.find((t) => t.kind === 'CLASS');
         const formatTime = (iso?: string) => {
           if (!iso) return 'Just now';
           const d = new Date(iso);
@@ -1549,7 +1601,7 @@ export default function FamilyPortalPage() {
                 </div>
                 <div className="min-w-0 flex-1">
                   <div className="flex items-center justify-between">
-                    <span className="truncate text-sm font-semibold">Admin &amp; Teacher</span>
+                    <span className="truncate text-sm font-semibold">Class Teacher</span>
                   </div>
                   <p
                     className={`truncate text-xs ${
@@ -1564,6 +1616,44 @@ export default function FamilyPortalPage() {
                   </p>
                 </div>
               </button>
+
+              <button
+                type="button"
+                onClick={() => setActiveChannel('CLASS')}
+                className={`flex w-full items-center gap-3 rounded-2xl px-3 py-3 text-left transition ${
+                  activeChannel === 'CLASS'
+                    ? 'bg-gemini-pill text-gemini-pillText shadow-sm'
+                    : 'hover:bg-gemini-hover text-gemini-text'
+                }`}
+              >
+                <div
+                  className={`flex h-10 w-10 shrink-0 items-center justify-center rounded-full ${
+                    activeChannel === 'CLASS'
+                      ? 'bg-white/20 text-white'
+                      : 'bg-sky-500/15 text-sky-600 dark:text-sky-300'
+                  }`}
+                >
+                  <Icon name="groups" size={20} />
+                </div>
+                <div className="min-w-0 flex-1">
+                  <div className="flex items-center justify-between">
+                    <span className="truncate text-sm font-semibold">
+                      {classThread?.room_name ? `${classThread.room_name} · Class Group` : 'Class Group'}
+                    </span>
+                  </div>
+                  <p
+                    className={`truncate text-xs ${
+                      activeChannel === 'CLASS' ? 'text-white/80' : 'text-gemini-muted'
+                    }`}
+                  >
+                    {classThread?.messages?.[0]?.body
+                      ? classThread.messages[0].body.startsWith('[PHOTO:')
+                        ? '📷 Photo'
+                        : classThread.messages[0].body
+                      : 'All parents, teachers & admin'}
+                  </p>
+                </div>
+              </button>
             </div>
           </div>
 
@@ -1574,21 +1664,39 @@ export default function FamilyPortalPage() {
               <div className="flex items-center gap-3">
                 <div className="flex h-10 w-10 items-center justify-center rounded-full bg-gemini-surface text-gemini-primary">
                   <Icon
-                    name={activeChannel === 'ADMIN' ? 'admin_panel_settings' : 'school'}
+                    name={
+                      activeChannel === 'ADMIN'
+                        ? 'admin_panel_settings'
+                        : activeChannel === 'CLASS'
+                          ? 'groups'
+                          : 'school'
+                    }
                     size={20}
                   />
                 </div>
                 <div>
                   <div className="text-sm font-bold text-gemini-text">
-                    {activeChannel === 'ADMIN' ? 'School Admin' : 'Admin & Teacher'}
-                    {activeThread?.student_name ? ` · ${activeThread.student_name}` : ''}
+                    {activeChannel === 'ADMIN'
+                      ? 'School Admin'
+                      : activeChannel === 'CLASS'
+                        ? 'Class Group'
+                        : 'Class Teacher'}
+                    {activeChannel === 'CLASS'
+                      ? activeThread?.room_name
+                        ? ` · ${activeThread.room_name}`
+                        : ''
+                      : activeThread?.student_name
+                        ? ` · ${activeThread.student_name}`
+                        : ''}
                   </div>
                   <div className="flex items-center gap-1.5 text-[11px] text-emerald-600 dark:text-emerald-400">
                     <span className="h-2 w-2 rounded-full bg-emerald-500" />
                     <span>
                       {activeChannel === 'ADMIN'
-                        ? 'Both parents & Admin'
-                        : 'Both parents, Admin & Teacher'}
+                        ? 'Private · Parents & Admin'
+                        : activeChannel === 'CLASS'
+                          ? 'Admin, Teachers & all parents of this class'
+                          : 'Parents & Teacher · Admin can see this chat'}
                     </span>
                   </div>
                 </div>
@@ -1791,7 +1899,9 @@ export default function FamilyPortalPage() {
                 placeholder={
                   activeChannel === 'ADMIN'
                     ? 'Type a message to School Admin...'
-                    : 'Type a message to Admin & Teacher...'
+                    : activeChannel === 'CLASS'
+                      ? 'Type a message to the class group...'
+                      : 'Type a message to the Class Teacher...'
                 }
                 className="min-w-0 flex-1 rounded-full border border-gemini-border bg-gemini-surfaceAlt px-4 py-2.5 text-sm text-gemini-text placeholder:text-gemini-muted focus:border-gemini-primary focus:outline-none"
               />

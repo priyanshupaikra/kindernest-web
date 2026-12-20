@@ -95,6 +95,45 @@ export class FamilyService {
     return link;
   }
 
+  /**
+   * A parent may open a thread if it belongs to one of their linked students, or if it is the
+   * class group chat of a room one of their linked students is in.
+   * Returns the student ids relevant for labelling guardians in that thread.
+   */
+  private async assertThreadAccess(
+    tx: Prisma.TransactionClient,
+    ctx: TenantContext,
+    thread: { studentId: string | null; roomId: string | null },
+  ): Promise<string[]> {
+    if (thread.studentId) {
+      await this.assertStudentLinked(tx, ctx, thread.studentId);
+      return [thread.studentId];
+    }
+    if (thread.roomId) {
+      const inRoom = await tx.roomAssignment.findMany({
+        where: { roomId: thread.roomId, assignedTo: null },
+        select: { studentId: true },
+      });
+      const roomStudentIds = inRoom.map((r) => r.studentId);
+      const mine = roomStudentIds.length
+        ? await tx.guardianship.findFirst({
+            where: {
+              organizationId: ctx.orgId,
+              guardianId: ctx.userId,
+              studentId: { in: roomStudentIds },
+              approvedByAdmin: true,
+              canView: true,
+            },
+          })
+        : null;
+      if (!mine) {
+        throw new ApiException(HttpStatus.NOT_FOUND, 'NOT_FOUND', 'Thread not found.');
+      }
+      return roomStudentIds;
+    }
+    throw new ApiException(HttpStatus.NOT_FOUND, 'NOT_FOUND', 'Thread not found.');
+  }
+
   async getFeed(ctx: TenantContext, cursor?: string, limit = 20) {
     return this.prisma.withTenantContext(ctx, async (tx) => {
       const links = await this.getApprovedGuardianships(tx, ctx);
@@ -901,7 +940,12 @@ export class FamilyService {
     return { gateway: await this.billingService.getActiveGateway(ctx) };
   }
 
-  async createFamilyPaymentOrder(ctx: TenantContext, invoiceId: string, amountMinor?: number) {
+  async createFamilyPaymentOrder(
+    ctx: TenantContext,
+    invoiceId: string,
+    amountMinor?: number,
+    returnUrl?: string,
+  ) {
     await this.prisma.withTenantContext(ctx, async (tx) => {
       const invoice = await tx.invoice.findFirst({
         where: { id: invoiceId, organizationId: ctx.orgId },
@@ -911,14 +955,15 @@ export class FamilyService {
       }
       await this.assertStudentLinked(tx, ctx, invoice.studentId, true);
     });
-    return this.billingService.createPaymentOrder(ctx, invoiceId, amountMinor);
+    return this.billingService.createPaymentOrder(ctx, invoiceId, amountMinor, returnUrl);
   }
 
   async verifyFamilyPayment(
     ctx: TenantContext,
     invoiceId: string,
     input: {
-      gateway?: 'cashfree' | 'razorpay';
+      gateway?: 'cashfree' | 'razorpay' | 'payu';
+      txnid?: string;
       order_id?: string;
       razorpay_order_id?: string;
       razorpay_payment_id?: string;
@@ -1172,10 +1217,18 @@ export class FamilyService {
         select: { id: true, firstName: true, lastName: true, branchId: true },
       });
 
+      // Class group chats: one per room that one of my children is currently in.
+      const myRooms = await tx.roomAssignment.findMany({
+        where: { studentId: { in: studentIds }, assignedTo: null },
+        select: { roomId: true, room: { select: { id: true, name: true, branchId: true } } },
+      });
+      const roomById = new Map(myRooms.map((r) => [r.room.id, r.room]));
+      const roomIds = Array.from(roomById.keys());
+
       let threads = await tx.thread.findMany({
         where: {
           organizationId: ctx.orgId,
-          studentId: { in: studentIds },
+          OR: [{ studentId: { in: studentIds } }, { kind: 'CLASS', roomId: { in: roomIds } }],
         },
         include: {
           messages: { where: { deletedAt: null }, orderBy: { createdAt: 'desc' }, take: 1 },
@@ -1203,10 +1256,23 @@ export class FamilyService {
         }
       }
 
+      for (const room of roomById.values()) {
+        if (!threads.some((t) => t.kind === 'CLASS' && t.roomId === room.id)) {
+          await tx.thread.create({
+            data: {
+              organizationId: ctx.orgId,
+              branchId: room.branchId,
+              kind: 'CLASS',
+              roomId: room.id,
+            },
+          });
+        }
+      }
+
       threads = await tx.thread.findMany({
         where: {
           organizationId: ctx.orgId,
-          studentId: { in: studentIds },
+          OR: [{ studentId: { in: studentIds } }, { kind: 'CLASS', roomId: { in: roomIds } }],
         },
         include: {
           messages: { where: { deletedAt: null }, orderBy: { createdAt: 'desc' }, take: 1 },
@@ -1219,6 +1285,7 @@ export class FamilyService {
         threads: threads.map((t) => ({
           ...t,
           student_name: t.studentId ? studentNameMap.get(t.studentId) ?? null : null,
+          room_name: t.roomId ? roomById.get(t.roomId)?.name ?? null : null,
         })),
       };
     });
@@ -1229,10 +1296,10 @@ export class FamilyService {
       const thread = await tx.thread.findFirst({
         where: { id: threadId, organizationId: ctx.orgId },
       });
-      if (!thread || !thread.studentId) {
+      if (!thread) {
         throw new ApiException(HttpStatus.NOT_FOUND, 'NOT_FOUND', 'Thread not found.');
       }
-      await this.assertStudentLinked(tx, ctx, thread.studentId);
+      const relationStudentIds = await this.assertThreadAccess(tx, ctx, thread);
 
       const afterDate = after ? new Date(after) : null;
       const messages = await tx.message.findMany({
@@ -1277,7 +1344,7 @@ export class FamilyService {
       const guardianships = senderIds.length
         ? await tx.guardianship.findMany({
             where: {
-              studentId: thread.studentId,
+              studentId: { in: relationStudentIds },
               guardianId: { in: senderIds },
             },
             select: { guardianId: true, relation: true },
@@ -1330,17 +1397,12 @@ export class FamilyService {
         where: { id: messageId, organizationId: ctx.orgId, deletedAt: null },
         include: { thread: true },
       });
-      if (!msg || !msg.thread.studentId) {
+      if (!msg) {
         throw new ApiException(HttpStatus.NOT_FOUND, 'NOT_FOUND', 'Message not found.');
       }
-      const guard = await tx.guardianship.findFirst({
-        where: {
-          studentId: msg.thread.studentId,
-          guardianId: ctx.userId,
-          canView: true,
-        },
-      });
-      if (!guard) {
+      try {
+        await this.assertThreadAccess(tx, ctx, msg.thread);
+      } catch {
         throw new ApiException(HttpStatus.FORBIDDEN, 'FORBIDDEN_ROLE', 'Access denied.');
       }
 
@@ -1376,17 +1438,12 @@ export class FamilyService {
         where: { id: messageId, organizationId: ctx.orgId, deletedAt: null },
         include: { thread: true },
       });
-      if (!msg || !msg.thread.studentId) {
+      if (!msg) {
         throw new ApiException(HttpStatus.NOT_FOUND, 'NOT_FOUND', 'Message not found.');
       }
-      const guard = await tx.guardianship.findFirst({
-        where: {
-          studentId: msg.thread.studentId,
-          guardianId: ctx.userId,
-          canView: true,
-        },
-      });
-      if (!guard) {
+      try {
+        await this.assertThreadAccess(tx, ctx, msg.thread);
+      } catch {
         throw new ApiException(HttpStatus.FORBIDDEN, 'FORBIDDEN_ROLE', 'Access denied.');
       }
 
@@ -1461,10 +1518,10 @@ export class FamilyService {
       const thread = await tx.thread.findFirst({
         where: { id: threadId, organizationId: ctx.orgId },
       });
-      if (!thread || !thread.studentId) {
+      if (!thread) {
         throw new ApiException(HttpStatus.NOT_FOUND, 'NOT_FOUND', 'Thread not found.');
       }
-      await this.assertStudentLinked(tx, ctx, thread.studentId);
+      await this.assertThreadAccess(tx, ctx, thread);
 
       const message = await tx.message.create({
         data: {
@@ -1477,7 +1534,11 @@ export class FamilyService {
         },
       });
 
-      return { message, kind: thread.kind as 'TEACHER' | 'STAFF' | 'ADMIN', studentId: thread.studentId };
+      return {
+        message,
+        kind: thread.kind as 'TEACHER' | 'STAFF' | 'ADMIN' | 'CLASS',
+        studentId: thread.studentId,
+      };
     });
   }
 

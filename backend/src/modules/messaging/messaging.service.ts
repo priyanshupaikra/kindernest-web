@@ -29,40 +29,81 @@ export class MessagingService {
     @Optional() private readonly redis?: RedisService,
   ) {}
 
-  private allowedKindsForRole(role: string): ThreadKind[] {
-    if (role === 'TEACHER' || role === 'STAFF') {
-      return [ThreadKind.TEACHER, ThreadKind.STAFF];
-    }
-    return [ThreadKind.ADMIN, ThreadKind.TEACHER, ThreadKind.STAFF];
+  private isStaffRole(ctx: TenantContext) {
+    return ctx.role === 'TEACHER' || ctx.role === 'STAFF';
   }
 
-  private threadAccessWhere(ctx: TenantContext): Prisma.ThreadWhereInput {
-    if (ctx.role === 'TEACHER' || ctx.role === 'STAFF') {
+  /**
+   * Rooms (classes) a teacher/staff member is assigned to.
+   * `null` means "not scoped" (admins, or staff with no assignment recorded yet).
+   */
+  private async scopedRoomIds(
+    tx: Prisma.TransactionClient,
+    ctx: TenantContext,
+  ): Promise<string[] | null> {
+    if (!this.isStaffRole(ctx)) return null;
+    const memberships = await tx.membership.findMany({
+      where: { userId: ctx.userId, organizationId: ctx.orgId },
+      select: { assignedRoomIds: true },
+    });
+    const rooms = Array.from(new Set(memberships.flatMap((m) => m.assignedRoomIds)));
+    return rooms.length > 0 ? rooms : null;
+  }
+
+  private async studentIdsInRooms(tx: Prisma.TransactionClient, roomIds: string[]) {
+    const rows = await tx.roomAssignment.findMany({
+      where: { roomId: { in: roomIds }, assignedTo: null },
+      select: { studentId: true },
+    });
+    return Array.from(new Set(rows.map((r) => r.studentId)));
+  }
+
+  /**
+   * Who can see which thread:
+   *  - Admin / super admin: every thread (1:1 with parents, 1:1 with teachers,
+   *    parent<->teacher chats, class groups).
+   *  - Teacher / staff: parent<->teacher chats and class groups of their own class(es),
+   *    plus their own 1:1 thread with the admin. Never the parent<->admin chats.
+   */
+  private async threadAccessWhere(
+    tx: Prisma.TransactionClient,
+    ctx: TenantContext,
+  ): Promise<Prisma.ThreadWhereInput> {
+    if (this.isStaffRole(ctx)) {
+      const rooms = await this.scopedRoomIds(tx, ctx);
+      const studentIds = rooms ? await this.studentIdsInRooms(tx, rooms) : null;
       return {
         organizationId: ctx.orgId,
         OR: [
-          { kind: { in: [ThreadKind.TEACHER, ThreadKind.STAFF] } },
+          {
+            kind: { in: [ThreadKind.TEACHER, ThreadKind.STAFF] },
+            ...(studentIds ? { studentId: { in: studentIds } } : {}),
+          },
+          { kind: ThreadKind.CLASS, ...(rooms ? { roomId: { in: rooms } } : {}) },
           { kind: ThreadKind.ADMIN, studentId: null, familyId: ctx.userId },
         ],
       };
     }
     return {
       organizationId: ctx.orgId,
-      kind: { in: [ThreadKind.ADMIN, ThreadKind.TEACHER, ThreadKind.STAFF] },
+      kind: { in: [ThreadKind.ADMIN, ThreadKind.TEACHER, ThreadKind.STAFF, ThreadKind.CLASS] },
     };
   }
 
   async listThreads(ctx: TenantContext) {
-    const allowedKinds = this.allowedKindsForRole(ctx.role);
-    const defaultKind = allowedKinds[0];
     const isAdminView = ctx.role === 'BRANCH_ADMIN' || ctx.role === 'HQ_SUPER_ADMIN';
 
     return this.prisma.withTenantContext(ctx, async (tx) => {
+      const scopedRooms = await this.scopedRoomIds(tx, ctx);
+      const access = await this.threadAccessWhere(tx, ctx);
       const students = await tx.student.findMany({
         where: {
           organizationId: ctx.orgId,
           ...(ctx.branchId ? { branchId: ctx.branchId } : {}),
           status: 'ACTIVE',
+          ...(scopedRooms
+            ? { roomAssignments: { some: { roomId: { in: scopedRooms }, assignedTo: null } } }
+            : {}),
         },
         select: {
           id: true,
@@ -112,7 +153,7 @@ export class MessagingService {
 
       let threads = await tx.thread.findMany({
         where: {
-          ...this.threadAccessWhere(ctx),
+          ...access,
           ...(ctx.branchId ? { branchId: ctx.branchId } : {}),
         },
         include: {
@@ -125,20 +166,58 @@ export class MessagingService {
         orderBy: { createdAt: 'desc' },
       });
 
-      // Automatically ensure each active student has a thread for this role's channel
+      // Ensure each active student has the threads this role takes part in:
+      // admin -> parent<->admin (1:1) and parent<->teacher (admin can see + reply);
+      // teacher -> parent<->teacher only.
+      const studentKinds: ThreadKind[] = isAdminView
+        ? [ThreadKind.ADMIN, ThreadKind.TEACHER]
+        : [ThreadKind.TEACHER];
       for (const st of students) {
-        const hasThread = threads.some((t) => t.studentId === st.id && t.kind === defaultKind);
-        if (!hasThread) {
+        for (const kind of studentKinds) {
+          const hasThread = threads.some((t) => {
+            if (t.studentId !== st.id) return false;
+            return kind === ThreadKind.TEACHER
+              ? t.kind === ThreadKind.TEACHER || t.kind === ThreadKind.STAFF
+              : t.kind === kind;
+          });
+          if (!hasThread) {
+            await tx.thread.create({
+              data: {
+                organizationId: ctx.orgId,
+                branchId: st.branchId,
+                kind,
+                studentId: st.id,
+              },
+            });
+          }
+        }
+      }
+
+      // Class group chat (admin + the class's teachers + that class's parents), one per room.
+      const rooms = await tx.room.findMany({
+        where: {
+          organizationId: ctx.orgId,
+          ...(ctx.branchId ? { branchId: ctx.branchId } : {}),
+          ...(scopedRooms ? { id: { in: scopedRooms } } : {}),
+        },
+        select: { id: true, name: true, branchId: true },
+      });
+      for (const room of rooms) {
+        const hasClassThread = threads.some(
+          (t) => t.kind === ThreadKind.CLASS && t.roomId === room.id,
+        );
+        if (!hasClassThread) {
           await tx.thread.create({
             data: {
               organizationId: ctx.orgId,
-              branchId: st.branchId,
-              kind: defaultKind,
-              studentId: st.id,
+              branchId: room.branchId,
+              kind: ThreadKind.CLASS,
+              roomId: room.id,
             },
           });
         }
       }
+      const roomNameById = new Map(rooms.map((r) => [r.id, r.name]));
 
       // Admin view: ensure each active teacher/staff member has a direct Admin <-> Staff thread
       if (isAdminView) {
@@ -180,7 +259,7 @@ export class MessagingService {
 
       threads = await tx.thread.findMany({
         where: {
-          ...this.threadAccessWhere(ctx),
+          ...access,
           ...(ctx.branchId ? { branchId: ctx.branchId } : {}),
         },
         include: {
@@ -225,6 +304,21 @@ export class MessagingService {
               student_name: info?.name ?? null,
               room_name: info?.roomName ?? null,
               guardian_names: info?.guardianNames || null,
+              last_message_at: latestMsg?.createdAt ?? t.createdAt,
+              unread_count: latestMsg ? unreadCount : 0,
+            };
+          }
+
+          if (t.kind === ThreadKind.CLASS) {
+            const roomName = t.roomId ? roomNameById.get(t.roomId) : undefined;
+            if (!roomName) return null;
+            return {
+              ...t,
+              messages: latestMsg ? [latestMsg] : [],
+              recipient_type: 'CLASS' as const,
+              student_name: `${roomName} · Class Group`,
+              room_name: 'Class group',
+              guardian_names: 'Admin, teachers & parents',
               last_message_at: latestMsg?.createdAt ?? t.createdAt,
               unread_count: latestMsg ? unreadCount : 0,
             };
@@ -279,12 +373,19 @@ export class MessagingService {
       const thread = await tx.thread.findFirst({
         where: {
           id: threadId,
-          ...this.threadAccessWhere(ctx),
+          ...(await this.threadAccessWhere(tx, ctx)),
         },
       });
       if (!thread) {
         throw new ApiException(HttpStatus.NOT_FOUND, 'NOT_FOUND', 'Thread not found.');
       }
+
+      // Students whose guardians can appear in this thread (for "Father/Mother" labels).
+      const relationStudentIds = thread.studentId
+        ? [thread.studentId]
+        : thread.roomId
+          ? await this.studentIdsInRooms(tx, [thread.roomId])
+          : [];
 
       const afterDate = after ? new Date(after) : null;
       const messages = await tx.message.findMany({
@@ -324,10 +425,10 @@ export class MessagingService {
         : [];
 
       const guardianships =
-        allUserIds.length && thread.studentId
+        allUserIds.length && relationStudentIds.length
           ? await tx.guardianship.findMany({
               where: {
-                studentId: thread.studentId,
+                studentId: { in: relationStudentIds },
                 guardianId: { in: allUserIds },
               },
               select: { guardianId: true, relation: true },
@@ -391,7 +492,12 @@ export class MessagingService {
 
   async createThread(
     ctx: TenantContext,
-    input: { kind: 'TEACHER' | 'STAFF' | 'ADMIN'; student_id?: string; family_id?: string },
+    input: {
+      kind: 'TEACHER' | 'STAFF' | 'ADMIN' | 'CLASS';
+      student_id?: string;
+      family_id?: string;
+      room_id?: string;
+    },
   ) {
     if (!ctx.branchId) {
       throw new ApiException(HttpStatus.BAD_REQUEST, 'VALIDATION_ERROR', 'Branch context required.');
@@ -405,6 +511,7 @@ export class MessagingService {
           kind: input.kind as ThreadKind,
           studentId: input.student_id ?? null,
           familyId: input.family_id ?? null,
+          roomId: input.room_id ?? null,
         },
       }),
     );
@@ -463,9 +570,9 @@ export class MessagingService {
   }
 
   async markThreadRead(ctx: TenantContext, threadId: string) {
-    const thread = await this.prisma.withTenantContext(ctx, (tx) =>
+    const thread = await this.prisma.withTenantContext(ctx, async (tx) =>
       tx.thread.findFirst({
-        where: { id: threadId, ...this.threadAccessWhere(ctx) },
+        where: { id: threadId, ...(await this.threadAccessWhere(tx, ctx)) },
         select: { id: true, branchId: true },
       }),
     );
@@ -490,7 +597,7 @@ export class MessagingService {
   ) {
     return this.prisma.withTenantContext(ctx, async (tx) => {
       const thread = await tx.thread.findFirst({
-        where: { id: threadId, organizationId: ctx.orgId },
+        where: { id: threadId, ...(await this.threadAccessWhere(tx, ctx)) },
       });
       if (!thread) {
         throw new ApiException(HttpStatus.NOT_FOUND, 'NOT_FOUND', 'Thread not found.');
@@ -521,7 +628,7 @@ export class MessagingService {
         delivery_status: inQuietHours ? 'QUEUED_FOR_MORNING' : 'DELIVERED',
         _notify: {
           studentId: thread.studentId,
-          kind: thread.kind as 'TEACHER' | 'STAFF' | 'ADMIN',
+          kind: thread.kind as 'TEACHER' | 'STAFF' | 'ADMIN' | 'CLASS',
         },
       };
     });

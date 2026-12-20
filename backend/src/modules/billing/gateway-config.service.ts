@@ -1,15 +1,17 @@
 import { HttpStatus, Injectable } from '@nestjs/common';
+import { createHash } from 'node:crypto';
 import { ApiException } from '../../common/errors/api-error';
 import { TenantContext } from '../../common/middleware/tenant-context.middleware';
 import { maskSecret, openSecret, sealSecret } from '../../common/security/secret-box';
 import { PrismaService } from '../../prisma/prisma.service';
 
-export type GatewayName = 'cashfree' | 'razorpay';
+export type GatewayName = 'cashfree' | 'razorpay' | 'payu';
 
 interface StoredGateways {
   active?: GatewayName;
   cashfree?: { app_id: string; secret_enc: string; env: 'sandbox' | 'production' };
   razorpay?: { key_id: string; secret_enc: string };
+  payu?: { merchant_key: string; salt_enc: string; env: 'test' | 'production' };
 }
 
 export interface ResolvedCashfree {
@@ -22,11 +24,21 @@ export interface ResolvedRazorpay {
   keyId: string;
   keySecret: string;
 }
+export interface ResolvedPayu {
+  merchantKey: string;
+  salt: string;
+  mode: 'test' | 'production';
+  paymentUrl: string;
+  apiUrl: string;
+}
 
 /**
  * Per-school payment gateway credentials (so fees land in the SCHOOL's own account), kept in
- * `branches.settings.payment_gateways` with secrets encrypted at rest. Falls back to the
- * platform-wide env credentials when a school hasn't configured its own.
+ * `branches.settings.payment_gateways` with secrets encrypted at rest.
+ *
+ * Fees are NEVER routed through the platform's own (env) credentials: those belong to the
+ * super admin and are used only for subscription payments. A school that has not set up a
+ * gateway simply cannot take online fee payments yet.
  */
 @Injectable()
 export class GatewayConfigService {
@@ -44,14 +56,6 @@ export class GatewayConfigService {
     return { stored: (settings.payment_gateways ?? {}) as StoredGateways, settings };
   }
 
-  private envCashfree(): ResolvedCashfree | null {
-    const appId = process.env.CASHFREE_APP_ID?.trim();
-    const secretKey = process.env.CASHFREE_SECRET_KEY?.trim();
-    if (!appId || !secretKey) return null;
-    const isProd = process.env.CASHFREE_ENV?.trim().toLowerCase() === 'production' && !appId.startsWith('TEST');
-    return this.cashfree(appId, secretKey, isProd ? 'production' : 'sandbox');
-  }
-
   private cashfree(appId: string, secretKey: string, mode: 'sandbox' | 'production'): ResolvedCashfree {
     return {
       appId,
@@ -61,42 +65,45 @@ export class GatewayConfigService {
     };
   }
 
-  private envRazorpay(): ResolvedRazorpay | null {
-    const keyId = process.env.RAZORPAY_KEY_ID?.trim();
-    const keySecret = process.env.RAZORPAY_KEY_SECRET?.trim();
-    return keyId && keySecret ? { keyId, keySecret } : null;
+  private payu(merchantKey: string, salt: string, mode: 'test' | 'production'): ResolvedPayu {
+    return {
+      merchantKey,
+      salt,
+      mode,
+      paymentUrl: mode === 'production' ? 'https://secure.payu.in/_payment' : 'https://test.payu.in/_payment',
+      apiUrl:
+        mode === 'production'
+          ? 'https://info.payu.in/merchant/postservice.php?form=2'
+          : 'https://test.payu.in/merchant/postservice.php?form=2',
+    };
   }
 
   async cashfreeFor(ctx: TenantContext): Promise<ResolvedCashfree | null> {
     const { stored } = await this.load(ctx);
-    if (stored.cashfree) {
-      const secret = openSecret(stored.cashfree.secret_enc);
-      if (secret) return this.cashfree(stored.cashfree.app_id, secret, stored.cashfree.env);
-    }
-    return this.envCashfree();
+    if (!stored.cashfree) return null;
+    const secret = openSecret(stored.cashfree.secret_enc);
+    return secret ? this.cashfree(stored.cashfree.app_id, secret, stored.cashfree.env) : null;
   }
 
   async razorpayFor(ctx: TenantContext): Promise<ResolvedRazorpay | null> {
     const { stored } = await this.load(ctx);
-    if (stored.razorpay) {
-      const secret = openSecret(stored.razorpay.secret_enc);
-      if (secret) return { keyId: stored.razorpay.key_id, keySecret: secret };
-    }
-    return this.envRazorpay();
+    if (!stored.razorpay) return null;
+    const secret = openSecret(stored.razorpay.secret_enc);
+    return secret ? { keyId: stored.razorpay.key_id, keySecret: secret } : null;
   }
 
-  async activeFor(ctx: TenantContext): Promise<GatewayName> {
+  async payuFor(ctx: TenantContext): Promise<ResolvedPayu | null> {
     const { stored } = await this.load(ctx);
-    const hasCf = Boolean(stored.cashfree) || Boolean(this.envCashfree());
-    const hasRz = Boolean(stored.razorpay) || Boolean(this.envRazorpay());
-    if (stored.active === 'cashfree' && hasCf) return 'cashfree';
-    if (stored.active === 'razorpay' && hasRz) return 'razorpay';
-    const raw = process.env.PAYMENT_GATEWAY?.trim().toLowerCase();
-    if (raw === 'cashfree' && hasCf) return 'cashfree';
-    if (raw === 'razorpay' && hasRz) return 'razorpay';
-    if (stored.cashfree) return 'cashfree';
-    if (stored.razorpay) return 'razorpay';
-    return hasCf ? 'cashfree' : 'razorpay';
+    if (!stored.payu) return null;
+    const salt = openSecret(stored.payu.salt_enc);
+    return salt ? this.payu(stored.payu.merchant_key, salt, stored.payu.env) : null;
+  }
+
+  /** The gateway this school collects fees through, or null when none is set up. */
+  async activeFor(ctx: TenantContext): Promise<GatewayName | null> {
+    const { stored } = await this.load(ctx);
+    if (stored.active && stored[stored.active]) return stored.active;
+    return stored.cashfree ? 'cashfree' : stored.razorpay ? 'razorpay' : stored.payu ? 'payu' : null;
   }
 
   /** Masked view for the admin settings screen. Secrets are never returned. */
@@ -109,13 +116,20 @@ export class GatewayConfigService {
         app_id: stored.cashfree?.app_id ?? '',
         secret_masked: stored.cashfree ? maskSecret(openSecret(stored.cashfree.secret_enc) ?? '') : '',
         env: stored.cashfree?.env ?? 'sandbox',
-        using_platform_default: !stored.cashfree && Boolean(this.envCashfree()),
+        using_platform_default: false,
       },
       razorpay: {
         configured: Boolean(stored.razorpay),
         key_id: stored.razorpay?.key_id ?? '',
         secret_masked: stored.razorpay ? maskSecret(openSecret(stored.razorpay.secret_enc) ?? '') : '',
-        using_platform_default: !stored.razorpay && Boolean(this.envRazorpay()),
+        using_platform_default: false,
+      },
+      payu: {
+        configured: Boolean(stored.payu),
+        merchant_key: stored.payu?.merchant_key ?? '',
+        secret_masked: stored.payu ? maskSecret(openSecret(stored.payu.salt_enc) ?? '') : '',
+        env: stored.payu?.env ?? 'test',
+        using_platform_default: false,
       },
     };
   }
@@ -126,6 +140,7 @@ export class GatewayConfigService {
       active?: GatewayName;
       cashfree?: { app_id: string; secret_key?: string; env: 'sandbox' | 'production' };
       razorpay?: { key_id: string; key_secret?: string };
+      payu?: { merchant_key: string; salt?: string; env: 'test' | 'production' };
     },
   ) {
     if (!ctx.branchId) {
@@ -152,12 +167,19 @@ export class GatewayConfigService {
       }
       next.razorpay = { key_id: input.razorpay.key_id, secret_enc: secretEnc };
     }
+    if (input.payu) {
+      const saltEnc = input.payu.salt ? sealSecret(input.payu.salt) : stored.payu?.salt_enc;
+      if (!saltEnc) {
+        throw new ApiException(HttpStatus.BAD_REQUEST, 'VALIDATION_ERROR', 'PayU salt is required.');
+      }
+      next.payu = { merchant_key: input.payu.merchant_key, salt_enc: saltEnc, env: input.payu.env };
+    }
     if (input.active) {
-      if (!next[input.active] && !(input.active === 'cashfree' ? this.envCashfree() : this.envRazorpay())) {
+      if (!next[input.active]) {
         throw new ApiException(
           HttpStatus.BAD_REQUEST,
           'VALIDATION_ERROR',
-          `Add ${input.active === 'cashfree' ? 'Cashfree' : 'Razorpay'} credentials before making it active.`,
+          `Add ${input.active} credentials before making it active.`,
         );
       }
       next.active = input.active;
@@ -196,6 +218,23 @@ export class GatewayConfigService {
         // Valid credentials => 404 "order not found"; bad credentials => 401/403.
         if (res.status === 404 || res.ok) return { ok: true, message: `Cashfree credentials are valid (${cf.mode}).` };
         return { ok: false, message: 'Cashfree rejected these credentials. Check the App ID, secret and environment.' };
+      }
+      if (provider === 'payu') {
+        const pu = await this.payuFor(ctx);
+        if (!pu) return { ok: false, message: 'PayU is not configured.' };
+        const command = 'verify_payment';
+        const var1 = 'xorbay_connection_check';
+        const hash = createHash('sha512').update(`${pu.merchantKey}|${command}|${var1}|${pu.salt}`).digest('hex');
+        const res = await fetch(pu.apiUrl, {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/x-www-form-urlencoded' },
+          body: new URLSearchParams({ key: pu.merchantKey, command, var1, hash }).toString(),
+        });
+        const text = await res.text();
+        // Valid credentials => "0 out of 1 Transactions Fetched Successfully"; bad => invalid key/hash.
+        return res.ok && /transactions? fetched/i.test(text)
+          ? { ok: true, message: `PayU credentials are valid (${pu.mode}).` }
+          : { ok: false, message: 'PayU rejected these credentials. Check the merchant key, salt and environment.' };
       }
       const rz = await this.razorpayFor(ctx);
       if (!rz) return { ok: false, message: 'Razorpay is not configured.' };

@@ -64,7 +64,7 @@ export class BillingController {
   @Delete('gateway-settings/:provider')
   @Roles('HQ_SUPER_ADMIN', 'BRANCH_ADMIN')
   removeGateway(@Tenant() ctx: TenantContext, @Param('provider') provider: string) {
-    if (provider !== 'cashfree' && provider !== 'razorpay') {
+    if (provider !== 'cashfree' && provider !== 'razorpay' && provider !== 'payu') {
       throw new ApiException(HttpStatus.BAD_REQUEST, 'VALIDATION_ERROR', 'Unknown payment gateway.');
     }
     return this.gatewayConfig.removeGateway(ctx, provider);
@@ -74,7 +74,7 @@ export class BillingController {
   @HttpCode(HttpStatus.OK)
   @Roles('HQ_SUPER_ADMIN', 'BRANCH_ADMIN')
   testGateway(@Tenant() ctx: TenantContext, @Param('provider') provider: string) {
-    if (provider !== 'cashfree' && provider !== 'razorpay') {
+    if (provider !== 'cashfree' && provider !== 'razorpay' && provider !== 'payu') {
       throw new ApiException(HttpStatus.BAD_REQUEST, 'VALIDATION_ERROR', 'Unknown payment gateway.');
     }
     return this.gatewayConfig.testConnection(ctx, provider);
@@ -200,7 +200,7 @@ export class BillingController {
     @Body(new ZodValidationPipe(CreateRazorpayOrderSchema))
     body: ReturnType<typeof CreateRazorpayOrderSchema.parse>,
   ) {
-    return this.billingService.createPaymentOrder(ctx, id, body.amount_minor);
+    return this.billingService.createPaymentOrder(ctx, id, body.amount_minor, body.return_url);
   }
 
   @Post('invoices/:id/payment/verify')

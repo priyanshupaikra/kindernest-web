@@ -182,7 +182,7 @@ export class FamilyController {
     @Body(new ZodValidationPipe(CreateRazorpayOrderSchema))
     body: ReturnType<typeof CreateRazorpayOrderSchema.parse>,
   ) {
-    return this.familyService.createFamilyPaymentOrder(ctx, id, body.amount_minor);
+    return this.familyService.createFamilyPaymentOrder(ctx, id, body.amount_minor, body.return_url);
   }
 
   @Post('billing/invoices/:id/payment/verify')

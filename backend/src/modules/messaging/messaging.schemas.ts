@@ -1,9 +1,10 @@
 import { z } from 'zod';
 
 export const CreateThreadSchema = z.object({
-  kind: z.enum(['TEACHER', 'STAFF', 'ADMIN']),
+  kind: z.enum(['TEACHER', 'STAFF', 'ADMIN', 'CLASS']),
   student_id: z.string().uuid().optional(),
   family_id: z.string().uuid().optional(),
+  room_id: z.string().uuid().optional(),
 });
 
 export const SendMessageSchema = z.object({

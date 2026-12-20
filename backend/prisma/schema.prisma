@@ -59,6 +59,7 @@ enum ThreadKind {
   TEACHER
   STAFF
   ADMIN
+  CLASS
 }
 
 enum LedgerEntryType {
@@ -660,11 +661,13 @@ model Thread {
   kind           ThreadKind
   studentId      String?    @map("student_id") @db.Uuid
   familyId       String?    @map("family_id") @db.Uuid
+  roomId         String?    @map("room_id") @db.Uuid
   createdAt      DateTime   @default(now()) @map("created_at")
 
   messages Message[]
 
   @@index([organizationId, branchId, studentId])
+  @@index([organizationId, roomId])
   @@map("threads")
 }
 
