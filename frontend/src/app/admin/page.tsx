@@ -6,10 +6,13 @@ import { useRouter } from 'next/navigation';
 import React, { useEffect, useState } from 'react';
 import { Icon } from '../../components/Icon';
 import { NotebookShell, StudioAction } from '../../components/NotebookShell';
+import { PaymentGatewaySettings } from '../../components/PaymentGatewaySettings';
+import { ReceiptPreview } from '../../components/ReceiptPreview';
 import { apiFetch, getSession, setSession, uploadMediaFile, type PortalRole } from '../../lib/api';
 import { openCashfreeCheckout } from '../../lib/cashfree';
 import { downloadTablePdf } from '../../lib/pdfExport';
 import { openRazorpayCheckout } from '../../lib/razorpay';
+import { type ReceiptData } from '../../lib/receipt';
 
 const StaffChatInbox = dynamic(
   () => import('../../components/StaffChatInbox').then((m) => m.StaffChatInbox),
@@ -21,26 +24,34 @@ const StaffChatInbox = dynamic(
   },
 );
 
+const BroadcastComposer = dynamic(
+  () => import('../../components/BroadcastComposer').then((m) => m.BroadcastComposer),
+  {
+    ssr: false,
+    loading: () => (
+      <div className="p-6 text-xs text-gemini-muted">Loading broadcast composer...</div>
+    ),
+  },
+);
+
 type AdminTab =
   | 'overview'
   | 'students'
   | 'parents'
   | 'rooms'
-  | 'programs'
   | 'calendar'
   | 'schedules'
   | 'menus'
   | 'settings'
   | 'broadcast'
+  | 'announcements'
   | 'billing'
   | 'expenses'
   | 'workforce'
-  | 'learning'
   | 'paperwork'
   | 'admissions'
   | 'export'
-  | 'subscription'
-  | 'incidents';
+  | 'subscription';
 type AdminModal = null | 'inquiry' | 'charge' | 'announcement' | 'staff' | 'room' | 'room-fees' | 'student' | 'link-parent';
 
 interface AdminStudentRow {
@@ -113,6 +124,8 @@ interface InvoiceItem {
   balance_minor?: number;
   currency: string;
   due_date: string;
+  paid_at?: string;
+  payment_method?: string;
 }
 
 function formatLabel(value: string) {
@@ -146,8 +159,6 @@ export default function AdminPortalPage() {
   }, [router]);
   const [search, setSearch] = useState('');
   const [mySchoolOpen, setMySchoolOpen] = useState(true);
-  const [learningRoomFilter, setLearningRoomFilter] = useState<string>('ALL');
-  const [learningTeacherFilter, setLearningTeacherFilter] = useState<string>('ALL');
   const [exportPreview, setExportPreview] = useState<'students' | 'parents' | 'teachers'>('students');
   const [subCycle, setSubCycle] = useState<'MONTHLY' | 'SIX_MONTH' | 'YEARLY'>('MONTHLY');
   const [subCouponCode, setSubCouponCode] = useState('');
@@ -157,9 +168,31 @@ export default function AdminPortalPage() {
     discount_value: number;
   } | null>(null);
   const [payingPlanId, setPayingPlanId] = useState<string | null>(null);
-  const [scheduleDay, setScheduleDay] = useState<'Mon' | 'Tue' | 'Wed' | 'Thu' | 'Fri'>('Mon');
+  const [scheduleDay, setScheduleDay] = useState<'Mon' | 'Tue' | 'Wed' | 'Thu' | 'Fri' | 'Sat'>('Mon');
+  const [scheduleRoomFilter, setScheduleRoomFilter] = useState<string>('');
+  const [scheduleModalOpen, setScheduleModalOpen] = useState(false);
+  const [editingScheduleId, setEditingScheduleId] = useState<string | null>(null);
+  const [scheduleForm, setScheduleForm] = useState<{
+    day: 'Mon' | 'Tue' | 'Wed' | 'Thu' | 'Fri' | 'Sat';
+    time: string;
+    end_time: string;
+    block: string;
+    room_id: string;
+  }>({ day: 'Mon', time: '09:00', end_time: '09:45', block: '', room_id: '' });
+  const [savingSchedule, setSavingSchedule] = useState(false);
+  const [menuDay, setMenuDay] = useState<'Mon' | 'Tue' | 'Wed' | 'Thu' | 'Fri' | 'Sat'>('Mon');
+  const [menuModalOpen, setMenuModalOpen] = useState(false);
+  const [editingMenuId, setEditingMenuId] = useState<string | null>(null);
+  const [menuForm, setMenuForm] = useState<{
+    day: 'Mon' | 'Tue' | 'Wed' | 'Thu' | 'Fri' | 'Sat';
+    meal: string;
+    items: string;
+    allergen: string;
+  }>({ day: 'Mon', meal: 'Morning Snack', items: '', allergen: '' });
+  const [savingMenu, setSavingMenu] = useState(false);
   const [feeSection, setFeeSection] = useState<'pending' | 'history' | 'generate'>('pending');
   const [feeHistoryDate, setFeeHistoryDate] = useState('');
+  const [receiptPreviewData, setReceiptPreviewData] = useState<ReceiptData | null>(null);
   const [collectedInvoiceIds, setCollectedInvoiceIds] = useState<string[]>([]);
   const [editInvoiceModal, setEditInvoiceModal] = useState<{
     id: string;
@@ -213,11 +246,7 @@ export default function AdminPortalPage() {
     category: string;
     description: string;
   } | null>(null);
-  const [expenses, setExpenses] = useState([
-    { id: 'exp-1', title: 'Organic Kitchen & Snack Supplies', category: 'Nutrition', amount: 18500, date: '2026-12-01' },
-    { id: 'exp-2', title: 'Montessori Wooden Sensory Kits', category: 'Classroom', amount: 12400, date: '2026-12-03' },
-    { id: 'exp-3', title: 'Facility Deep Sanitization', category: 'Operations', amount: 7200, date: '2026-12-04' },
-  ]);
+  const [expenses, setExpenses] = useState<Array<{ id: string; title: string; category: string; amount: number; date: string }>>([]);
   const [newExpenseTitle, setNewExpenseTitle] = useState('');
   const [newExpenseAmount, setNewExpenseAmount] = useState('');
   const [newExpenseDate, setNewExpenseDate] = useState(() => {
@@ -316,6 +345,7 @@ export default function AdminPortalPage() {
   const [linkParentForm, setLinkParentForm] = useState({ email: '', phone: '', full_name: '', relation: 'FATHER' as 'FATHER' | 'MOTHER' | 'GUARDIAN' });
   const [selectedStudentId, setSelectedStudentId] = useState<string | null>(null);
   const [studentSection, setStudentSection] = useState<'profile' | 'parents' | 'fees'>('profile');
+  const [studentFeePlanOpen, setStudentFeePlanOpen] = useState(false);
   const [panelInterests, setPanelInterests] = useState<string[]>([]);
   const [panelHobbies, setPanelHobbies] = useState<string[]>([]);
   const [newInterest, setNewInterest] = useState('');
@@ -524,6 +554,51 @@ export default function AdminPortalPage() {
 
   const [payingInvoiceId, setPayingInvoiceId] = useState<string | null>(null);
 
+  const [paymentLinkBusy, setPaymentLinkBusy] = useState<string | null>(null);
+
+  /** Creates a per-student payment link; optionally notifies parents, copies or shares it. */
+  const handleStudentPaymentLink = async (
+    studentId: string,
+    mode: 'copy' | 'notify' | 'whatsapp' | 'share',
+  ) => {
+    setPaymentLinkBusy(`${studentId}:${mode}`);
+    try {
+      const res = await apiFetch<{
+        url: string;
+        student_name: string;
+        outstanding_minor: number;
+        notified: boolean;
+        share_text: string;
+      }>(`/billing/students/${studentId}/payment-link`, {
+        method: 'POST',
+        roleOverride: 'BRANCH_ADMIN',
+        body: JSON.stringify({ send_notification: mode === 'notify' }),
+      });
+      if (res.outstanding_minor <= 0 && mode === 'notify') {
+        notify(`No fees are due for ${res.student_name}.`);
+        return;
+      }
+      if (mode === 'whatsapp') {
+        window.open(`https://wa.me/?text=${encodeURIComponent(res.share_text)}`, '_blank', 'noopener');
+      } else if (mode === 'share' && typeof navigator !== 'undefined' && 'share' in navigator) {
+        await navigator.share({ title: 'Fee payment link', text: res.share_text, url: res.url }).catch(() => undefined);
+      } else {
+        await navigator.clipboard?.writeText(res.url).catch(() => undefined);
+      }
+      notify(
+        mode === 'notify'
+          ? `Payment link sent to ${res.student_name}'s parents.`
+          : mode === 'whatsapp' || mode === 'share'
+            ? 'Payment link ready to share.'
+            : 'Payment link copied to clipboard.',
+      );
+    } catch (err) {
+      notify(err instanceof Error ? err.message : 'Could not create payment link.');
+    } finally {
+      setPaymentLinkBusy(null);
+    }
+  };
+
   const handleCollectFee = async (invoiceId: string, studentLabel: string, amountMinor: number) => {
     setPayingInvoiceId(invoiceId);
     try {
@@ -690,29 +765,6 @@ export default function AdminPortalPage() {
     retry: false,
   });
 
-  const learningQuery = useQuery({
-    queryKey: ['admin-learning'],
-    queryFn: () =>
-      apiFetch<{
-        items: Array<{
-          id: string;
-          type: string;
-          data: Record<string, unknown>;
-          occurred_at: string;
-          student_id: string;
-          student_name: string;
-          student_code: string | null;
-          room_id: string;
-          room_name: string;
-          class_code: string | null;
-          teacher_id: string;
-          teacher_name: string;
-        }>;
-      }>('/admin/learning', { roleOverride: 'BRANCH_ADMIN' }),
-    enabled: authorized,
-    retry: false,
-  });
-
   const settingsQuery = useQuery({
     queryKey: ['admin-settings'],
     queryFn: () =>
@@ -729,8 +781,38 @@ export default function AdminPortalPage() {
           website: string;
           address: string;
           academic_year: string;
+          schedules?: Array<{
+            id: string;
+            day: string;
+            time: string;
+            end_time?: string;
+            block: string;
+            room_id?: string | null;
+            room: string;
+          }>;
+          menus?: Array<{ id: string; day?: 'Mon' | 'Tue' | 'Wed' | 'Thu' | 'Fri' | 'Sat'; meal: string; items: string; allergen?: string }>;
+          expenses?: Array<{ id: string; title: string; category: string; amount: number; date: string }>;
+          paperwork?: Array<{ id: string; title: string; completion_pct: number }>;
         };
       }>('/admin/settings', { roleOverride: 'BRANCH_ADMIN' }),
+    enabled: authorized,
+    retry: false,
+  });
+
+  const schedulesQuery = useQuery({
+    queryKey: ['admin-schedules'],
+    queryFn: () =>
+      apiFetch<{
+        schedules: Array<{
+          id: string;
+          day: 'Mon' | 'Tue' | 'Wed' | 'Thu' | 'Fri' | 'Sat';
+          time: string;
+          end_time?: string;
+          block: string;
+          room_id?: string | null;
+          room: string;
+        }>;
+      }>('/admin/schedules', { roleOverride: 'BRANCH_ADMIN' }),
     enabled: authorized,
     retry: false,
   });
@@ -778,6 +860,9 @@ export default function AdminPortalPage() {
     };
     setAcademyForm(hydrated);
     setSavedAcademyForm(hydrated);
+    if (Array.isArray(data.settings?.expenses)) {
+      setExpenses(data.settings.expenses);
+    }
   }, [settingsQuery.data]);
 
   const inquiries = admissionsQuery.data?.applicants ?? localInquiries;
@@ -1435,9 +1520,10 @@ export default function AdminPortalPage() {
       },
     },
     { id: 'room', label: 'New Class', icon: 'meeting_room', onClick: () => setModal('room') },
-    { id: 'admit', label: 'New Inquiry', icon: 'person_add', onClick: () => setModal('inquiry') },
+    { id: 'student', label: 'Add Student', icon: 'person_add', onClick: () => setModal('student') },
     { id: 'staff', label: 'Add Staff', icon: 'badge', onClick: () => setModal('staff') },
     { id: 'announce', label: 'Messaging', icon: 'chat_bubble_outline', onClick: () => setTab('broadcast') },
+    { id: 'send-broadcast', label: 'Broadcast', icon: 'campaign', onClick: () => setTab('announcements') },
   ];
 
   const mySchoolItems: Array<{ id: AdminTab; label: string; badge?: string; count?: number }> = [
@@ -1445,18 +1531,16 @@ export default function AdminPortalPage() {
     { id: 'parents', label: 'Parents', count: studentsList.reduce((acc, s) => acc + s.parents.length, 0) },
     { id: 'rooms', label: 'Classes', count: roomsList.length },
     { id: 'workforce', label: 'Teachers', count: staffList.length },
-    { id: 'programs', label: 'Programs', count: roomsList.length },
     { id: 'calendar', label: 'Calendar' },
     { id: 'schedules', label: 'Schedules' },
     { id: 'menus', label: 'Menus' },
-    { id: 'settings', label: 'Settings' },
   ];
 
   const mainNavItems: Array<{ id: AdminTab; label: string; icon: string; badge?: string; count?: number }> = [
     { id: 'broadcast', label: 'Messaging', icon: 'chat_bubble_outline' },
+    { id: 'announcements', label: 'Broadcast', icon: 'campaign' },
     { id: 'billing', label: 'Fee Collect', icon: 'payments', count: invoices.length },
     { id: 'expenses', label: 'Expenses', icon: 'account_balance_wallet' },
-    { id: 'learning', label: 'Learning', icon: 'menu_book' },
     { id: 'paperwork', label: 'Paperwork', icon: 'folder_open' },
     { id: 'admissions', label: 'Enquiry', icon: 'group_add', count: inquiries.length },
     { id: 'subscription', label: 'Subscription', icon: 'workspace_premium' },
@@ -1494,11 +1578,9 @@ export default function AdminPortalPage() {
         { id: 'students', label: 'Students', icon: 'child_care', active: tab === 'students', onClick: () => setTab('students') },
         { id: 'parents', label: 'Parents', icon: 'family_restroom', active: tab === 'parents', onClick: () => setTab('parents') },
         { id: 'rooms', label: 'Classes', icon: 'meeting_room', active: tab === 'rooms', onClick: () => setTab('rooms') },
-        { id: 'programs', label: 'Programs', icon: 'school', active: tab === 'programs', onClick: () => setTab('programs') },
         { id: 'calendar', label: 'Calendar', icon: 'calendar_month', active: tab === 'calendar', onClick: () => setTab('calendar') },
         { id: 'schedules', label: 'Schedules', icon: 'schedule', active: tab === 'schedules', onClick: () => setTab('schedules') },
         { id: 'menus', label: 'Menus', icon: 'restaurant_menu', active: tab === 'menus', onClick: () => setTab('menus') },
-        { id: 'settings', label: 'Settings', icon: 'settings', active: tab === 'settings', onClick: () => setTab('settings') },
         ...mainNavItems.map((item) => ({
           id: item.id,
           label: item.label,
@@ -1507,42 +1589,10 @@ export default function AdminPortalPage() {
           onClick: () => setTab(item.id),
         })),
         { id: 'export', label: 'Export', icon: 'picture_as_pdf', active: tab === 'export', onClick: () => setTab('export') },
-        { id: 'incidents', label: 'Safety', icon: 'health_and_safety', active: tab === 'incidents', onClick: () => setTab('incidents') },
       ]}
       rightTitle="Quick Actions"
       hideRightHeaderIcon
       studioActions={studioActions}
-      leftFooter={
-        <div className="relative overflow-hidden rounded-2xl border border-gemini-border bg-gradient-to-br from-purple-500/10 via-indigo-500/5 to-purple-500/15 p-4">
-          <div className="mb-1.5 flex items-center gap-1.5">
-            <span className="text-sm text-amber-400">⭐</span>
-            <span className="text-xs font-semibold leading-tight text-gemini-text">
-              Build a brighter
-              <br />
-              future together 💜
-            </span>
-          </div>
-          <div className="flex justify-center py-1">
-            <svg viewBox="0 0 100 45" className="h-12 w-24" aria-hidden="true">
-              <path d="M 10 40 A 40 40 0 0 1 90 40" stroke="#f43f5e" strokeWidth="4.5" fill="none" strokeLinecap="round" />
-              <path d="M 18 40 A 32 32 0 0 1 82 40" stroke="#f97316" strokeWidth="4.5" fill="none" strokeLinecap="round" />
-              <path d="M 26 40 A 24 24 0 0 1 74 40" stroke="#fbbf24" strokeWidth="4.5" fill="none" strokeLinecap="round" />
-              <path d="M 34 40 A 16 16 0 0 1 66 40" stroke="#34d399" strokeWidth="4.5" fill="none" strokeLinecap="round" />
-              <path d="M 42 40 A 8 8 0 0 1 58 40" stroke="#60a5fa" strokeWidth="4.5" fill="none" strokeLinecap="round" />
-              <ellipse cx="20" cy="38" rx="8" ry="5" fill="#ffffff" opacity="0.9" />
-              <ellipse cx="80" cy="38" rx="8" ry="5" fill="#ffffff" opacity="0.9" />
-            </svg>
-          </div>
-          <button
-            type="button"
-            onClick={() => setTab('settings')}
-            className="mt-2 flex w-full items-center justify-center gap-1 rounded-xl border border-gemini-border bg-gemini-elevated px-3 py-2 text-xs font-bold text-gemini-primary shadow-sm transition-all hover:bg-gemini-hover"
-          >
-            <span>View School Profile</span>
-            <Icon name="arrow_forward" size={14} />
-          </button>
-        </div>
-      }
       rightBanner={
         <div className="rounded-2xl bg-violet-50 p-3.5 text-xs text-violet-950 dark:bg-violet-950/50 dark:text-violet-100">
           <div className="font-medium">Main Campus</div>
@@ -1663,22 +1713,6 @@ export default function AdminPortalPage() {
               <span>Export</span>
             </span>
           </button>
-
-          {/* Safety */}
-          <button
-            type="button"
-            onClick={() => setTab('incidents')}
-            className={`flex w-full items-center justify-between rounded-2xl px-3.5 py-2 text-left text-sm transition ${
-              tab === 'incidents'
-                ? 'bg-gemini-pill text-gemini-pillText font-medium'
-                : 'text-gemini-text hover:bg-gemini-hover'
-            }`}
-          >
-            <span className="flex items-center gap-2.5">
-              <Icon name="health_and_safety" size={18} />
-              <span>Safety</span>
-            </span>
-          </button>
         </div>
       }
     >
@@ -1780,14 +1814,9 @@ export default function AdminPortalPage() {
           {roomSection === 'students' && (
           <div className="rounded-3xl border border-gemini-border bg-gemini-surfaceAlt p-5">
             <div className="flex flex-wrap items-center justify-between gap-2">
-              <div>
-                <h2 className="text-sm font-medium">
-                  Students ({studentsList.filter((s) => s.room?.id === selectedRoom.id).length})
-                </h2>
-                <p className="text-xs text-gemini-muted">
-                  Click any student to open their full profile & parent messaging panel.
-                </p>
-              </div>
+              <h2 className="text-sm font-medium">
+                Students ({studentsList.filter((s) => s.room?.id === selectedRoom.id).length})
+              </h2>
               <button
                 type="button"
                 onClick={() => {
@@ -1800,30 +1829,11 @@ export default function AdminPortalPage() {
                 <span>Add Student</span>
               </button>
             </div>
-            <div className="mt-3 flex items-center gap-2 rounded-full border border-gemini-border bg-gemini-elevated px-3.5 py-2 focus-within:border-gemini-primary">
-              <Icon name="search" size={16} className="text-gemini-muted" />
-              <input
-                type="text"
-                value={roomStudentSearch}
-                onChange={(e) => setRoomStudentSearch(e.target.value)}
-                placeholder="Search students by name, code, or allergy..."
-                className="w-full bg-transparent text-xs text-gemini-text placeholder:text-gemini-muted focus:outline-none"
-              />
-              {roomStudentSearch && (
-                <button
-                  type="button"
-                  onClick={() => setRoomStudentSearch('')}
-                  className="text-gemini-muted hover:text-gemini-text"
-                >
-                  <Icon name="close" size={14} />
-                </button>
-              )}
-            </div>
             <div className="mt-3 flex flex-col gap-2">
               {studentsList
                 .filter((s) => s.room?.id === selectedRoom.id)
                 .filter((s) => {
-                  const q = (roomStudentSearch || search).trim().toLowerCase();
+                  const q = search.trim().toLowerCase();
                   if (!q) return true;
                   return (
                     `${s.first_name} ${s.last_name}`.toLowerCase().includes(q) ||
@@ -2048,9 +2058,6 @@ export default function AdminPortalPage() {
                   <Icon name="campaign" size={18} className="text-gemini-primary" />
                   <h2 className="text-sm font-medium">Common Message ({selectedRoom.name})</h2>
                 </div>
-                <p className="mt-1 text-xs text-gemini-muted">
-                  Send a class-wide announcement to all parents and teachers in {selectedRoom.name}.
-                </p>
                 <div className="mt-3 space-y-2.5">
                   <input
                     required
@@ -2156,12 +2163,12 @@ export default function AdminPortalPage() {
         return (
         <div className="space-y-6">
           {/* Clean Hero Greeting */}
-          <div className="hero-banner-gradient flex flex-col justify-between gap-4 rounded-3xl border border-gemini-border/50 p-6 sm:flex-row sm:items-center">
+          <div className="hero-banner-gradient flex flex-col justify-between gap-4 rounded-3xl border border-gemini-border p-6 sm:flex-row sm:items-center">
             <div>
-              <h1 className="text-2xl font-bold tracking-tight text-slate-800 dark:text-white">
+              <h1 className="text-2xl font-bold tracking-tight text-gemini-text">
                 Good Morning, {firstName} ☀️
               </h1>
-              <p className="mt-1 text-sm text-slate-600 dark:text-purple-100/80">
+              <p className="mt-1 text-sm text-gemini-muted">
                 Here&apos;s a simple overview of your school today.
               </p>
             </div>
@@ -2873,18 +2880,74 @@ export default function AdminPortalPage() {
 
               return (
                 <div className="space-y-4">
-                  {/* Class Fee Summary */}
+                  {/* Class Fee Summary (click to expand subjects & fee breakdown) */}
                   {assignedRoom && (
-                    <div className="flex flex-wrap items-center justify-between gap-3 rounded-3xl border border-gemini-border bg-gemini-surfaceAlt p-4 text-xs">
-                      <div>
-                        <div className="text-sm font-medium">{assignedRoom.name} — Monthly Fee Plan</div>
-                        <div className="mt-0.5 text-gemini-muted">
-                          {assignedRoom.fee_items?.length ?? 0} subjects & activities included
+                    <div className="rounded-3xl border border-gemini-border bg-gemini-elevated shadow-[var(--card-shadow)] overflow-hidden">
+                      <button
+                        type="button"
+                        onClick={() => setStudentFeePlanOpen((o) => !o)}
+                        className="flex w-full flex-wrap items-center justify-between gap-3 p-4 text-left text-xs transition hover:bg-gemini-hover/40"
+                      >
+                        <div className="text-sm font-semibold text-gemini-text">
+                          {assignedRoom.name} — Monthly Fee Plan
                         </div>
-                      </div>
-                      <div className="font-mono text-base font-medium">
-                        ₹{((assignedRoom.total_fee_minor || assignedRoom.base_fee_minor || 0) / 100).toLocaleString('en-IN')} / mo
-                      </div>
+                        <div className="flex items-center gap-2">
+                          <span className="font-mono text-base font-semibold text-gemini-text">
+                            ₹{((assignedRoom.total_fee_minor || assignedRoom.base_fee_minor || 0) / 100).toLocaleString('en-IN')} / mo
+                          </span>
+                          <Icon
+                            name={studentFeePlanOpen ? 'expand_less' : 'expand_more'}
+                            size={20}
+                            className="text-gemini-muted"
+                          />
+                        </div>
+                      </button>
+
+                      {studentFeePlanOpen && (
+                        <div className="border-t border-gemini-border bg-gemini-surfaceAlt px-4 py-3 text-xs space-y-2">
+                          {(assignedRoom.base_fee_minor ?? 0) > 0 && (
+                            <div className="flex items-center justify-between gap-2 py-1">
+                              <div className="flex items-center gap-2">
+                                <span className="rounded-full bg-gemini-surface px-2.5 py-0.5 text-[10px] font-semibold uppercase text-gemini-primary">
+                                  TUITION
+                                </span>
+                                <span className="font-medium text-gemini-text">Base Class Fee</span>
+                              </div>
+                              <span className="font-mono font-medium text-gemini-text">
+                                ₹{((assignedRoom.base_fee_minor || 0) / 100).toLocaleString('en-IN')}
+                              </span>
+                            </div>
+                          )}
+                          {(assignedRoom.fee_items ?? []).length === 0 ? (
+                            <div className="py-1 text-gemini-muted">No subjects or activities added to this class yet.</div>
+                          ) : (
+                            (assignedRoom.fee_items ?? []).map((item, idx) => (
+                              <div
+                                key={item.id ?? `${item.title}-${idx}`}
+                                className="flex items-start justify-between gap-3 border-t border-gemini-border/60 pt-2 first:border-t-0 first:pt-0"
+                              >
+                                <div className="min-w-0">
+                                  <div className="flex flex-wrap items-center gap-2">
+                                    <span className="rounded-full bg-gemini-pill px-2.5 py-0.5 text-[10px] font-semibold text-gemini-pillText">
+                                      {item.category}
+                                    </span>
+                                    <span className="font-medium text-gemini-text">{item.title}</span>
+                                  </div>
+                                  {item.description && (
+                                    <p className="mt-0.5 text-gemini-muted">{item.description}</p>
+                                  )}
+                                </div>
+                                <div className="shrink-0 text-right font-mono font-medium text-gemini-text">
+                                  ₹{((item.amount_minor || 0) / 100).toLocaleString('en-IN')}
+                                  <span className="ml-1 text-[10px] text-gemini-muted">
+                                    / {item.frequency === 'MONTHLY' ? 'mo' : item.frequency === 'TERM' ? 'term' : 'once'}
+                                  </span>
+                                </div>
+                              </div>
+                            ))
+                          )}
+                        </div>
+                      )}
                     </div>
                   )}
 
@@ -2895,6 +2958,32 @@ export default function AdminPortalPage() {
                         Upcoming Bills ({upcomingBills.length})
                       </h2>
                     </div>
+                    {upcomingBills.length > 0 && (
+                      <div className="mt-3 flex flex-wrap items-center gap-2 rounded-2xl border border-gemini-border bg-gemini-elevated px-3 py-2.5 text-xs">
+                        <Icon name="link" size={16} className="text-gemini-primary" />
+                        <span className="font-medium">Payment link for {selectedStudent.first_name}</span>
+                        <div className="ml-auto flex flex-wrap gap-1.5">
+                          {(
+                            [
+                              { mode: 'notify', label: 'Send to parents', icon: 'notifications_active' },
+                              { mode: 'whatsapp', label: 'WhatsApp', icon: 'chat' },
+                              { mode: 'copy', label: 'Copy link', icon: 'content_copy' },
+                            ] as const
+                          ).map((b) => (
+                            <button
+                              key={b.mode}
+                              type="button"
+                              disabled={paymentLinkBusy !== null}
+                              onClick={() => void handleStudentPaymentLink(selectedStudent.id, b.mode)}
+                              className="inline-flex items-center gap-1 rounded-full border border-gemini-border bg-gemini-surface px-3 py-1.5 font-medium text-gemini-text hover:bg-gemini-hover disabled:opacity-50"
+                            >
+                              <Icon name={b.icon} size={14} />
+                              {paymentLinkBusy === `${selectedStudent.id}:${b.mode}` ? '...' : b.label}
+                            </button>
+                          ))}
+                        </div>
+                      </div>
+                    )}
                     <div className="mt-3 space-y-2">
                       {upcomingBills.map((inv) => (
                         <div
@@ -3310,9 +3399,6 @@ export default function AdminPortalPage() {
           <div className="flex flex-wrap items-center justify-between gap-3">
             <div>
               <h1 className="google-sans-flex text-2xl font-normal">Fee Collect</h1>
-              <p className="mt-0.5 text-xs text-gemini-muted">
-                Manage student dues, monthly invoice generation, discounts & payment history.
-              </p>
             </div>
             <div className="rounded-2xl border border-amber-500/30 bg-amber-500/10 px-4 py-2 text-xs">
               <span className="text-amber-800 dark:text-amber-200">Total Dues: </span>
@@ -3375,7 +3461,7 @@ export default function AdminPortalPage() {
                 return (
                 <div
                   key={inv.id}
-                  className="flex flex-wrap items-center justify-between gap-3 rounded-3xl border border-gemini-border bg-gemini-surfaceAlt p-4"
+                  className="flex flex-col gap-2.5 rounded-3xl border border-gemini-border bg-gemini-surfaceAlt p-4"
                 >
                   <div>
                     <div className="font-medium">{resolveStudentLabel(inv.student_id)}</div>
@@ -3385,7 +3471,7 @@ export default function AdminPortalPage() {
                       {paidMinor > 0 ? ` · Paid ₹${Math.round(paidMinor / 100).toLocaleString('en-IN')}` : ''}
                     </div>
                   </div>
-                  <div className="flex flex-wrap items-center gap-2">
+                  <div className="flex flex-wrap items-center gap-2 pt-0.5">
                     <span className="font-mono text-sm font-semibold text-gemini-text">
                       ₹{Math.round(dueMinor / 100).toLocaleString('en-IN')}
                     </span>
@@ -3659,7 +3745,10 @@ export default function AdminPortalPage() {
                       {groupedHistory[dateKey].length === 1 ? 'payment' : 'payments'}
                     </span>
                   </div>
-                  {groupedHistory[dateKey].map((inv) => (
+                  {groupedHistory[dateKey].map((inv) => {
+                    const studentObj = studentsList.find((s) => s.id === inv.student_id);
+                    const methodRaw = (inv.payment_method ?? 'ONLINE').toUpperCase();
+                    return (
                     <div
                       key={inv.id}
                       className="flex flex-wrap items-center justify-between gap-3 rounded-3xl border border-gemini-border bg-gemini-surfaceAlt p-4"
@@ -3670,16 +3759,39 @@ export default function AdminPortalPage() {
                           Collected · {dateKey}
                         </div>
                       </div>
-                      <div className="flex items-center gap-3">
+                      <div className="flex flex-wrap items-center gap-2.5">
                         <span className="font-mono text-sm font-medium">
                           ₹{(inv.total_minor / 100).toLocaleString('en-IN')}
                         </span>
                         <span className="rounded-full bg-emerald-100 px-3 py-1 text-xs font-medium text-emerald-800 dark:bg-emerald-950/60 dark:text-emerald-200">
                           Paid
                         </span>
+                        <button
+                          type="button"
+                          onClick={() =>
+                            setReceiptPreviewData({
+                              school: settingsQuery.data?.school_name || 'Kindernest',
+                              className: studentObj?.room?.name || 'Class',
+                              student: studentObj
+                                ? `${studentObj.first_name} ${studentObj.last_name}`.trim()
+                                : resolveStudentLabel(inv.student_id),
+                              parent: studentObj?.parents?.[0]?.full_name || 'Parent',
+                              amountRupees: Math.round((inv.total_minor || 0) / 100),
+                              paidAt: inv.paid_at || inv.due_date || new Date().toISOString(),
+                              mode: methodRaw === 'ONLINE' ? 'ONLINE' : 'OFFLINE',
+                              method: methodRaw,
+                              receiptNo: inv.id.slice(0, 8).toUpperCase(),
+                            })
+                          }
+                          className="inline-flex items-center gap-1 rounded-full border border-gemini-border bg-gemini-elevated px-3 py-1.5 text-xs font-medium text-gemini-primary hover:bg-gemini-hover"
+                        >
+                          <Icon name="receipt_long" size={14} />
+                          <span>Fee Slip</span>
+                        </button>
                       </div>
                     </div>
-                  ))}
+                    );
+                  })}
                 </div>
               ))}
 
@@ -3701,9 +3813,6 @@ export default function AdminPortalPage() {
           <div className="flex flex-wrap items-center justify-between gap-3">
             <div>
               <h1 className="google-sans-flex text-2xl font-normal">Teachers</h1>
-              <p className="text-xs text-gemini-muted">
-                Manage teachers, assign classes, and generate login passwords.
-              </p>
             </div>
             <button
               type="button"
@@ -3847,9 +3956,6 @@ export default function AdminPortalPage() {
                   <div className="min-w-0">
                     <div className="flex flex-wrap items-center gap-2">
                       <span className="font-medium">{st.full_name}</span>
-                      <span className="rounded-full bg-gemini-pill px-2.5 py-0.5 text-[11px] font-medium text-gemini-pillText">
-                        {formatLabel(st.role)}
-                      </span>
                       {st.status === 'SUSPENDED' && (
                         <span className="rounded-full bg-amber-500/15 px-2.5 py-0.5 text-[11px] font-medium text-amber-700 dark:text-amber-300">
                           Suspended
@@ -4060,13 +4166,8 @@ export default function AdminPortalPage() {
         </div>
       )}
 
-      {tab === 'incidents' && (
-        <div className="space-y-4">
-          <h1 className="google-sans-flex text-2xl font-normal">Safety & Incidents</h1>
-          <div className="rounded-3xl bg-gemini-surface p-6 text-sm text-gemini-muted">
-            No open incidents for today.
-          </div>
-        </div>
+      {tab === 'announcements' && (
+        <BroadcastComposer roleScope="ADMIN" onSent={(msg) => notify(msg)} />
       )}
 
       {tab === 'parents' && (
@@ -4310,7 +4411,7 @@ export default function AdminPortalPage() {
         <div className="space-y-4">
           <div className="flex flex-wrap items-center justify-between gap-3">
             <div>
-              <h1 className="google-sans-flex text-2xl font-normal">Classes</h1>
+              <h1 className="google-sans-flex text-2xl font-normal">Classes &amp; Programs</h1>
             </div>
             <button
               type="button"
@@ -4323,16 +4424,26 @@ export default function AdminPortalPage() {
           </div>
           <div className="grid gap-3 sm:grid-cols-2">
             {roomsList
-              .filter((r) => r.name.toLowerCase().includes(search.toLowerCase()))
+              .filter(
+                (r) =>
+                  r.name.toLowerCase().includes(search.toLowerCase()) ||
+                  (r.age_band ?? '').toLowerCase().includes(search.toLowerCase()) ||
+                  (r.class_code ?? '').toLowerCase().includes(search.toLowerCase()),
+              )
               .map((r) => (
                 <div
                   key={r.id}
                   onClick={() => openRoomPanel(r)}
-                  className="relative cursor-pointer rounded-3xl border border-gemini-border bg-gemini-surfaceAlt p-4 text-xs transition hover:border-gemini-primary"
+                  className="relative cursor-pointer rounded-3xl border border-gemini-border bg-gemini-elevated p-4 text-xs shadow-[var(--card-shadow)] transition hover:border-gemini-primary"
                 >
                   <div className="flex items-center justify-between gap-2">
                     <div className="flex flex-wrap items-center gap-2">
-                      <span className="text-sm font-medium">{r.name}</span>
+                      <span className="text-sm font-semibold text-gemini-text">{r.name}</span>
+                      {r.age_band && (
+                        <span className="rounded-full bg-gemini-pill px-2.5 py-0.5 text-[11px] font-medium text-gemini-pillText">
+                          {r.age_band}
+                        </span>
+                      )}
                       {r.class_code && (
                         <button
                           type="button"
@@ -4349,82 +4460,20 @@ export default function AdminPortalPage() {
                         </button>
                       )}
                     </div>
-                    <div className="relative" onClick={(e) => e.stopPropagation()}>
-                      <button
-                        type="button"
-                        onClick={() => setOpenRoomMenuId((cur) => (cur === `tab-${r.id}` ? null : `tab-${r.id}`))}
-                        className="flex h-8 w-8 items-center justify-center rounded-full text-gemini-muted hover:bg-gemini-hover"
-                        aria-label={`Options for ${r.name}`}
-                      >
-                        <Icon name="more_vert" size={18} />
-                      </button>
-                      {openRoomMenuId === `tab-${r.id}` && (
-                        <div className="absolute right-0 z-20 mt-1 w-40 rounded-2xl border border-gemini-border bg-gemini-elevated p-1.5 shadow-lg">
-                          <button
-                            type="button"
-                            onClick={() => openRoomPanel(r)}
-                            className="flex w-full items-center gap-2 rounded-xl px-3 py-2 text-left text-xs hover:bg-gemini-hover"
-                          >
-                            <Icon name="open_in_new" size={15} />
-                            <span>Open Class</span>
-                          </button>
-                          <button
-                            type="button"
-                            onClick={() => openEditFeesModal(r)}
-                            className="flex w-full items-center gap-2 rounded-xl px-3 py-2 text-left text-xs hover:bg-gemini-hover"
-                          >
-                            <Icon name="edit" size={15} />
-                            <span>Edit Fees</span>
-                          </button>
-                        </div>
-                      )}
-                    </div>
                   </div>
-                  <div className="mt-1.5 font-mono text-gemini-muted">
-                    Total Fee: ₹{((r.total_fee_minor || r.base_fee_minor || 0) / 100).toLocaleString('en-IN')}
+                  <div className="mt-2 text-gemini-muted">
+                    Ratio 1:{r.max_ratio} · {r.fee_items?.length ?? 0} curriculum/activity fee items
+                  </div>
+                  <div className="mt-2 flex items-center justify-between border-t border-gemini-border/60 pt-2">
+                    <span className="font-mono font-medium text-gemini-text">
+                      Total Fee: ₹{((r.total_fee_minor || r.base_fee_minor || 0) / 100).toLocaleString('en-IN')}
+                    </span>
+                    <span className="inline-flex items-center gap-0.5 font-medium text-gemini-primary">
+                      Open <Icon name="chevron_right" size={16} />
+                    </span>
                   </div>
                 </div>
               ))}
-          </div>
-        </div>
-      )}
-
-      {tab === 'programs' && (
-        <div className="space-y-4">
-          <div className="flex items-center justify-between">
-            <h1 className="google-sans-flex text-2xl font-normal">Programs</h1>
-            <button
-              type="button"
-              onClick={() => setModal('room')}
-              className="rounded-full bg-gemini-surface px-3.5 py-1.5 text-xs font-medium hover:bg-gemini-hover"
-            >
-              + New Program
-            </button>
-          </div>
-          <div className="grid gap-3 sm:grid-cols-2">
-            {roomsList.map((r) => (
-              <button
-                key={r.id}
-                type="button"
-                onClick={() => openRoomPanel(r)}
-                className="w-full cursor-pointer rounded-3xl border border-gemini-border bg-gemini-surfaceAlt p-5 text-left transition hover:border-gemini-primary hover:bg-gemini-hover"
-              >
-                <div className="flex items-center justify-between">
-                  <div className="font-medium text-gemini-text">{r.name} Program</div>
-                  <span className="rounded-full bg-gemini-pill px-3 py-0.5 text-xs text-gemini-pillText">
-                    {r.age_band}
-                  </span>
-                </div>
-                <div className="mt-2 flex items-center justify-between text-xs text-gemini-muted">
-                  <span>
-                    Ratio 1:{r.max_ratio} · {r.fee_items?.length ?? 0} curriculum/activity fee items
-                  </span>
-                  <span className="inline-flex items-center gap-0.5 font-medium text-gemini-primary">
-                    Open <Icon name="chevron_right" size={16} />
-                  </span>
-                </div>
-              </button>
-            ))}
           </div>
         </div>
       )}
@@ -4839,76 +4888,692 @@ export default function AdminPortalPage() {
         );
       })()}
 
-      {tab === 'schedules' && (
+      {tab === 'schedules' && (() => {
+        const SCHED_DAYS: Array<{ key: 'Mon' | 'Tue' | 'Wed' | 'Thu' | 'Fri' | 'Sat'; full: string }> = [
+          { key: 'Mon', full: 'Monday' },
+          { key: 'Tue', full: 'Tuesday' },
+          { key: 'Wed', full: 'Wednesday' },
+          { key: 'Thu', full: 'Thursday' },
+          { key: 'Fri', full: 'Friday' },
+          { key: 'Sat', full: 'Saturday' },
+        ];
+        const allSchedules = schedulesQuery.data?.schedules ?? settingsQuery.data?.settings?.schedules ?? [];
+        const selectedRoomObj =
+          roomsList.find((r) => r.id === scheduleRoomFilter) ?? roomsList[0] ?? null;
+
+        const matchesRoom = (s: (typeof allSchedules)[number]) => {
+          if (!selectedRoomObj) return false;
+          return (
+            s.room_id === selectedRoomObj.id ||
+            s.room === selectedRoomObj.name
+          );
+        };
+
+        const formatTimeLabel = (t: string) => {
+          const m = /^(\d{1,2}):(\d{2})$/.exec(t.trim());
+          if (!m) return t;
+          const h24 = Number(m[1]);
+          const min = m[2];
+          const suffix = h24 >= 12 ? 'PM' : 'AM';
+          const h12 = h24 % 12 === 0 ? 12 : h24 % 12;
+          return `${String(h12).padStart(2, '0')}:${min} ${suffix}`;
+        };
+
+        const toSortableMinutes = (t: string) => {
+          const m24 = /^(\d{1,2}):(\d{2})$/.exec(t.trim());
+          if (m24) return Number(m24[1]) * 60 + Number(m24[2]);
+          const m12 = /^(\d{1,2}):(\d{2})\s*(AM|PM)$/i.exec(t.trim());
+          if (m12) {
+            let h = Number(m12[1]) % 12;
+            if (m12[3].toUpperCase() === 'PM') h += 12;
+            return h * 60 + Number(m12[2]);
+          }
+          return 9999;
+        };
+
+        const toInputTime = (t: string) => {
+          const m24 = /^(\d{1,2}):(\d{2})$/.exec(t.trim());
+          if (m24) return `${String(m24[1]).padStart(2, '0')}:${m24[2]}`;
+          const m12 = /^(\d{1,2}):(\d{2})\s*(AM|PM)$/i.exec(t.trim());
+          if (m12) {
+            let h = Number(m12[1]) % 12;
+            if (m12[3].toUpperCase() === 'PM') h += 12;
+            return `${String(h).padStart(2, '0')}:${m12[2]}`;
+          }
+          return '09:00';
+        };
+
+        const q = search.trim().toLowerCase();
+        const daySchedules = allSchedules
+          .filter(
+            (s) =>
+              (s.day || 'Mon') === scheduleDay &&
+              matchesRoom(s) &&
+              (!q || s.block.toLowerCase().includes(q) || s.room.toLowerCase().includes(q)),
+          )
+          .sort((a, b) => toSortableMinutes(a.time) - toSortableMinutes(b.time));
+
+        const activeDayFull = SCHED_DAYS.find((d) => d.key === scheduleDay)?.full ?? scheduleDay;
+
+        const openNewScheduleModal = () => {
+          setEditingScheduleId(null);
+          setScheduleForm({
+            day: scheduleDay,
+            time: '09:00',
+            end_time: '09:45',
+            block: '',
+            room_id: selectedRoomObj?.id ?? '',
+          });
+          setScheduleModalOpen(true);
+        };
+
+        return (
         <div className="space-y-4">
           <div className="flex flex-wrap items-center justify-between gap-3">
             <div>
-              <h1 className="google-sans-flex text-2xl font-normal">Daily Schedules</h1>
-              <p className="mt-1 text-sm text-gemini-muted">
-                Classroom routines and teacher coverage blocks.
+              <h1 className="google-sans-flex text-2xl font-normal">Weekly Class Schedules</h1>
+            </div>
+            <button
+              type="button"
+              onClick={openNewScheduleModal}
+              className="inline-flex items-center gap-1.5 rounded-full bg-gemini-pill px-4 py-2 text-xs font-semibold text-gemini-pillText shadow-sm transition hover:opacity-95"
+            >
+              <Icon name="add" size={16} />
+              <span>Add Activity</span>
+            </button>
+          </div>
+
+          {/* Class Pills + Day Selector (Day row always below classes) */}
+          <div className="flex flex-col items-start gap-3">
+            <div className="flex flex-wrap items-center gap-1.5">
+              {roomsList.length === 0 ? (
+                <span className="text-xs text-gemini-muted">No classes yet</span>
+              ) : (
+                roomsList.map((rm) => (
+                  <button
+                    key={rm.id}
+                    type="button"
+                    onClick={() => setScheduleRoomFilter(rm.id)}
+                    className={`rounded-full px-3.5 py-1.5 text-xs font-medium transition ${
+                      selectedRoomObj?.id === rm.id
+                        ? 'bg-gemini-pill text-gemini-pillText'
+                        : 'border border-gemini-border bg-gemini-surface text-gemini-text hover:bg-gemini-hover'
+                    }`}
+                  >
+                    {rm.name}
+                  </button>
+                ))
+              )}
+            </div>
+
+            <div className="flex flex-wrap gap-1 rounded-full border border-gemini-border bg-gemini-surface p-1">
+              {SCHED_DAYS.map((d) => {
+                const count = allSchedules.filter(
+                  (s) => (s.day || 'Mon') === d.key && matchesRoom(s),
+                ).length;
+                return (
+                  <button
+                    key={d.key}
+                    type="button"
+                    title={d.full}
+                    onClick={() => setScheduleDay(d.key)}
+                    className={`inline-flex items-center gap-1 rounded-full px-3 py-1 text-xs font-medium transition ${
+                      scheduleDay === d.key
+                        ? 'bg-gemini-pill text-gemini-pillText shadow-sm'
+                        : 'text-gemini-muted hover:text-gemini-text'
+                    }`}
+                  >
+                    <span>{d.key}</span>
+                    {count > 0 && (
+                      <span className="font-mono text-[10px] opacity-80">{count}</span>
+                    )}
+                  </button>
+                );
+              })}
+            </div>
+          </div>
+
+          {daySchedules.length === 0 ? (
+            <div className="rounded-3xl border border-gemini-border bg-gemini-elevated p-8 text-center shadow-[var(--card-shadow)]">
+              <p className="text-sm text-gemini-muted">
+                {selectedRoomObj
+                  ? `No schedule blocks for ${selectedRoomObj.name} on ${activeDayFull}.`
+                  : 'Create a class first to set its weekly schedule.'}
               </p>
             </div>
-            <div className="flex gap-1 rounded-full bg-gemini-surface p-1">
-              {(['Mon', 'Tue', 'Wed', 'Thu', 'Fri'] as const).map((day) => (
-                <button
-                  key={day}
-                  type="button"
-                  onClick={() => setScheduleDay(day)}
-                  className={`rounded-full px-3.5 py-1 text-xs font-medium transition ${
-                    scheduleDay === day ? 'bg-gemini-pill text-gemini-pillText' : 'text-gemini-muted'
-                  }`}
+          ) : (
+            <div className="space-y-2.5">
+              {daySchedules.map((slot) => (
+                <div
+                  key={slot.id}
+                  className="flex flex-wrap items-center justify-between gap-3 rounded-3xl border border-gemini-border bg-gemini-elevated px-4 py-3.5 shadow-[var(--card-shadow)]"
                 >
-                  {day}
-                </button>
+                  <div className="flex flex-wrap items-center gap-3">
+                    <span className="inline-flex items-center gap-1 rounded-full bg-gemini-surface px-3 py-1 font-mono text-xs font-medium text-gemini-primary">
+                      <Icon name="schedule" size={14} />
+                      {formatTimeLabel(slot.time)}
+                      {slot.end_time ? ` – ${formatTimeLabel(slot.end_time)}` : ''}
+                    </span>
+                    <span className="font-semibold text-gemini-text">{slot.block}</span>
+                  </div>
+                  <div className="flex items-center gap-2">
+                    <span className="rounded-full bg-gemini-surface px-3 py-1 text-xs font-medium text-gemini-text">
+                      {slot.room}
+                    </span>
+                    <button
+                      type="button"
+                      onClick={() => {
+                        setEditingScheduleId(slot.id);
+                        const matchedRoom =
+                          roomsList.find((r) => r.id === slot.room_id || r.name === slot.room)?.id ??
+                          selectedRoomObj?.id ??
+                          '';
+                        setScheduleForm({
+                          day: (['Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat'].includes(slot.day)
+                            ? slot.day
+                            : 'Mon') as 'Mon' | 'Tue' | 'Wed' | 'Thu' | 'Fri' | 'Sat',
+                          time: toInputTime(slot.time),
+                          end_time: slot.end_time ? toInputTime(slot.end_time) : '',
+                          block: slot.block,
+                          room_id: matchedRoom,
+                        });
+                        setScheduleModalOpen(true);
+                      }}
+                      aria-label={`Edit ${slot.block}`}
+                      title="Edit schedule"
+                      className="flex h-8 w-8 items-center justify-center rounded-full text-gemini-muted hover:bg-gemini-hover hover:text-gemini-text"
+                    >
+                      <Icon name="edit" size={16} />
+                    </button>
+                    <button
+                      type="button"
+                      disabled={savingSchedule}
+                      onClick={async () => {
+                        setSavingSchedule(true);
+                        try {
+                          await apiFetch(`/admin/schedules/${slot.id}`, {
+                            method: 'DELETE',
+                            roleOverride: 'BRANCH_ADMIN',
+                          });
+                          await Promise.all([schedulesQuery.refetch(), settingsQuery.refetch()]);
+                          notify(`Removed "${slot.block}" from ${activeDayFull}.`);
+                        } catch (err) {
+                          notify(err instanceof Error ? err.message : 'Could not delete schedule item.');
+                        } finally {
+                          setSavingSchedule(false);
+                        }
+                      }}
+                      aria-label={`Delete ${slot.block}`}
+                      title="Delete schedule"
+                      className="flex h-8 w-8 items-center justify-center rounded-full text-gemini-muted hover:bg-red-500/10 hover:text-red-600"
+                    >
+                      <Icon name="delete" size={16} />
+                    </button>
+                  </div>
+                </div>
               ))}
             </div>
-          </div>
-          <div className="space-y-2.5">
-            {[
-              { time: '08:30 – 09:15', block: 'Morning Arrival & Wellness Check', room: 'All Classes' },
-              { time: '09:15 – 10:15', block: `Circle Time & Phonics (${scheduleDay})`, room: 'LKG / UKG' },
-              { time: '10:15 – 10:45', block: 'Healthy Fruit Snack & Hydration', room: 'All Classes' },
-              { time: '10:45 – 12:00', block: 'Sensory Play & Outdoor Gross Motor', room: 'Playful / Dorma' },
-              { time: '12:00 – 13:30', block: 'Warm Lunch & Quiet Rest Time', room: 'All Classes' },
-            ].map((slot) => (
-              <div
-                key={slot.time}
-                className="flex flex-wrap items-center justify-between gap-2 rounded-3xl border border-gemini-border bg-gemini-surfaceAlt px-4 py-3.5"
-              >
-                <div className="flex items-center gap-3">
-                  <span className="font-mono text-xs text-gemini-primary">{slot.time}</span>
-                  <span className="font-medium">{slot.block}</span>
-                </div>
-                <span className="rounded-full bg-gemini-surface px-3 py-1 text-xs">{slot.room}</span>
-              </div>
-            ))}
-          </div>
-        </div>
-      )}
+          )}
 
-      {tab === 'menus' && (
-        <div className="space-y-4">
-          <h1 className="google-sans-flex text-2xl font-normal">Weekly Menus</h1>
-          <div className="grid gap-3 sm:grid-cols-2 lg:grid-cols-3">
-            {[
-              { meal: 'Morning Snack', items: 'Sliced Apple, Banana & Warm Milk', allergen: 'Dairy' },
-              { meal: 'Hot Lunch', items: 'Vegetable Khichdi, Curd & Steamed Carrots', allergen: 'Dairy' },
-              { meal: 'Afternoon Snack', items: 'Ragi Cookies & Fresh Coconut Water', allergen: 'Wheat' },
-            ].map((m) => (
-              <div
-                key={m.meal}
-                className="rounded-3xl border border-gemini-border bg-gemini-surfaceAlt p-5"
+          {scheduleModalOpen && (
+            <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/50 p-4">
+              <form
+                onSubmit={async (e) => {
+                  e.preventDefault();
+                  if (!scheduleForm.block.trim() || !scheduleForm.time.trim()) {
+                    notify('Please enter both time and activity.');
+                    return;
+                  }
+                  const targetRoom =
+                    roomsList.find((r) => r.id === scheduleForm.room_id) ?? selectedRoomObj ?? null;
+                  if (!targetRoom) {
+                    notify('Please select a class.');
+                    return;
+                  }
+                  const payload = {
+                    day: scheduleForm.day,
+                    time: scheduleForm.time,
+                    ...(scheduleForm.end_time.trim() ? { end_time: scheduleForm.end_time.trim() } : {}),
+                    block: scheduleForm.block.trim(),
+                    room_id: targetRoom.id,
+                    room: targetRoom.name,
+                  };
+                  setSavingSchedule(true);
+                  try {
+                    if (editingScheduleId) {
+                      await apiFetch(`/admin/schedules/${editingScheduleId}`, {
+                        method: 'PATCH',
+                        roleOverride: 'BRANCH_ADMIN',
+                        body: JSON.stringify(payload),
+                      });
+                    } else {
+                      await apiFetch('/admin/schedules', {
+                        method: 'POST',
+                        roleOverride: 'BRANCH_ADMIN',
+                        body: JSON.stringify(payload),
+                      });
+                    }
+                    await Promise.all([schedulesQuery.refetch(), settingsQuery.refetch()]);
+                    setScheduleDay(scheduleForm.day);
+                    setScheduleModalOpen(false);
+                    setEditingScheduleId(null);
+                    notify(
+                      editingScheduleId
+                        ? `Updated "${payload.block}" for ${payload.day}.`
+                        : `Added "${payload.block}" to ${payload.day}.`,
+                    );
+                  } catch (err) {
+                    notify(err instanceof Error ? err.message : 'Could not save schedule.');
+                  } finally {
+                    setSavingSchedule(false);
+                  }
+                }}
+                className="w-full max-w-md space-y-4 rounded-3xl border border-gemini-border bg-gemini-elevated p-6 shadow-xl"
               >
-                <div className="font-medium">{m.meal}</div>
-                <p className="mt-1.5 text-sm text-gemini-muted">{m.items}</p>
-                <div className="mt-3 inline-flex rounded-full bg-amber-100 px-2.5 py-0.5 text-[11px] font-medium text-amber-800 dark:bg-amber-950/50 dark:text-amber-200">
-                  Allergen note: {m.allergen}
+                <div className="flex items-center justify-between">
+                  <h2 className="text-lg font-semibold text-gemini-text">
+                    {editingScheduleId ? 'Edit Schedule Activity' : 'Add Schedule Activity'}
+                  </h2>
+                  <button
+                    type="button"
+                    onClick={() => setScheduleModalOpen(false)}
+                    className="flex h-8 w-8 items-center justify-center rounded-full text-gemini-muted hover:bg-gemini-hover"
+                    aria-label="Close"
+                  >
+                    <Icon name="close" size={18} />
+                  </button>
                 </div>
-              </div>
-            ))}
-          </div>
+
+                <div>
+                  <label className="mb-1.5 block text-xs font-medium text-gemini-muted">Class</label>
+                  <select
+                    value={scheduleForm.room_id || selectedRoomObj?.id || ''}
+                    onChange={(e) => setScheduleForm((f) => ({ ...f, room_id: e.target.value }))}
+                    required
+                    className="w-full rounded-2xl border border-gemini-border bg-gemini-surfaceAlt px-3.5 py-2.5 text-sm text-gemini-text focus:border-gemini-primary focus:outline-none"
+                  >
+                    {roomsList.map((rm) => (
+                      <option key={rm.id} value={rm.id}>
+                        {rm.name}
+                      </option>
+                    ))}
+                  </select>
+                </div>
+
+                <div>
+                  <label className="mb-1.5 block text-xs font-medium text-gemini-muted">Day</label>
+                  <div className="flex flex-wrap gap-1.5">
+                    {SCHED_DAYS.map((d) => (
+                      <button
+                        key={d.key}
+                        type="button"
+                        onClick={() => setScheduleForm((f) => ({ ...f, day: d.key }))}
+                        className={`rounded-full px-3 py-1 text-xs font-medium transition ${
+                          scheduleForm.day === d.key
+                            ? 'bg-gemini-pill text-gemini-pillText'
+                            : 'border border-gemini-border bg-gemini-surface text-gemini-text hover:bg-gemini-hover'
+                        }`}
+                      >
+                        {d.key}
+                      </button>
+                    ))}
+                  </div>
+                </div>
+
+                <div className="grid grid-cols-2 gap-3">
+                  <div>
+                    <label className="mb-1.5 block text-xs font-medium text-gemini-muted">Start Time</label>
+                    <input
+                      type="time"
+                      value={scheduleForm.time}
+                      onChange={(e) => setScheduleForm((f) => ({ ...f, time: e.target.value }))}
+                      required
+                      className="w-full rounded-2xl border border-gemini-border bg-gemini-surfaceAlt px-3.5 py-2.5 text-sm text-gemini-text focus:border-gemini-primary focus:outline-none"
+                    />
+                  </div>
+                  <div>
+                    <label className="mb-1.5 block text-xs font-medium text-gemini-muted">
+                      End Time (optional)
+                    </label>
+                    <input
+                      type="time"
+                      value={scheduleForm.end_time}
+                      onChange={(e) => setScheduleForm((f) => ({ ...f, end_time: e.target.value }))}
+                      className="w-full rounded-2xl border border-gemini-border bg-gemini-surfaceAlt px-3.5 py-2.5 text-sm text-gemini-text focus:border-gemini-primary focus:outline-none"
+                    />
+                  </div>
+                </div>
+
+                <div>
+                  <label className="mb-1.5 block text-xs font-medium text-gemini-muted">
+                    What to do (Activity / Block)
+                  </label>
+                  <input
+                    type="text"
+                    value={scheduleForm.block}
+                    onChange={(e) => setScheduleForm((f) => ({ ...f, block: e.target.value }))}
+                    placeholder="e.g. Montessori Sensorial, Circle Time, Art & Craft"
+                    required
+                    className="w-full rounded-2xl border border-gemini-border bg-gemini-surfaceAlt px-3.5 py-2.5 text-sm text-gemini-text focus:border-gemini-primary focus:outline-none"
+                  />
+                </div>
+
+                <div className="flex justify-end gap-2 pt-1">
+                  <button
+                    type="button"
+                    onClick={() => setScheduleModalOpen(false)}
+                    className="rounded-full border border-gemini-border px-4 py-2 text-xs font-medium text-gemini-text hover:bg-gemini-hover"
+                  >
+                    Cancel
+                  </button>
+                  <button
+                    type="submit"
+                    disabled={savingSchedule}
+                    className="rounded-full bg-gemini-pill px-5 py-2 text-xs font-semibold text-gemini-pillText disabled:opacity-50"
+                  >
+                    {savingSchedule ? 'Saving...' : editingScheduleId ? 'Save Changes' : 'Add Activity'}
+                  </button>
+                </div>
+              </form>
+            </div>
+          )}
         </div>
-      )}
+        );
+      })()}
+
+      {tab === 'menus' && (() => {
+        const MENU_DAYS: Array<{ key: 'Mon' | 'Tue' | 'Wed' | 'Thu' | 'Fri' | 'Sat'; full: string }> = [
+          { key: 'Mon', full: 'Monday' },
+          { key: 'Tue', full: 'Tuesday' },
+          { key: 'Wed', full: 'Wednesday' },
+          { key: 'Thu', full: 'Thursday' },
+          { key: 'Fri', full: 'Friday' },
+          { key: 'Sat', full: 'Saturday' },
+        ];
+        const allMenus = settingsQuery.data?.settings?.menus ?? [];
+        const q = search.trim().toLowerCase();
+        const dayMenus = allMenus.filter(
+          (m) =>
+            (m.day || 'Mon') === menuDay &&
+            (!q ||
+              m.meal.toLowerCase().includes(q) ||
+              m.items.toLowerCase().includes(q) ||
+              (m.allergen ?? '').toLowerCase().includes(q)),
+        );
+        const activeDayFull = MENU_DAYS.find((d) => d.key === menuDay)?.full ?? menuDay;
+
+        const saveMenusList = async (
+          nextMenus: Array<{ id: string; day?: 'Mon' | 'Tue' | 'Wed' | 'Thu' | 'Fri' | 'Sat'; meal: string; items: string; allergen?: string }>,
+          successMsg: string,
+        ) => {
+          setSavingMenu(true);
+          try {
+            await apiFetch('/admin/settings', {
+              method: 'PATCH',
+              roleOverride: 'BRANCH_ADMIN',
+              body: JSON.stringify({ menus: nextMenus }),
+            });
+            await settingsQuery.refetch();
+            notify(successMsg);
+            setMenuModalOpen(false);
+            setEditingMenuId(null);
+          } catch (err) {
+            notify(err instanceof Error ? err.message : 'Could not update weekly menu.');
+          } finally {
+            setSavingMenu(false);
+          }
+        };
+
+        return (
+        <div className="space-y-4">
+          <div className="flex flex-wrap items-center justify-between gap-3">
+            <div>
+              <h1 className="google-sans-flex text-2xl font-normal">Weekly Menus</h1>
+            </div>
+            <div className="flex flex-wrap items-center gap-2">
+              <div className="flex flex-wrap gap-1 rounded-full border border-gemini-border bg-gemini-surface p-1">
+                {MENU_DAYS.map((d) => {
+                  const count = allMenus.filter((m) => (m.day || 'Mon') === d.key).length;
+                  return (
+                    <button
+                      key={d.key}
+                      type="button"
+                      title={d.full}
+                      onClick={() => setMenuDay(d.key)}
+                      className={`inline-flex items-center gap-1 rounded-full px-3 py-1.5 text-xs font-medium transition ${
+                        menuDay === d.key
+                          ? 'bg-gemini-pill text-gemini-pillText shadow-sm'
+                          : 'text-gemini-muted hover:text-gemini-text'
+                      }`}
+                    >
+                      <span>{d.key}</span>
+                      {count > 0 && (
+                        <span className="font-mono text-[10px] opacity-80">{count}</span>
+                      )}
+                    </button>
+                  );
+                })}
+              </div>
+              <button
+                type="button"
+                onClick={() => {
+                  setEditingMenuId(null);
+                  setMenuForm({ day: menuDay, meal: 'Morning Snack', items: '', allergen: '' });
+                  setMenuModalOpen(true);
+                }}
+                className="inline-flex items-center gap-1.5 rounded-full bg-gemini-pill px-4 py-2 text-xs font-semibold text-gemini-pillText shadow-sm transition hover:opacity-95"
+              >
+                <Icon name="add" size={16} />
+                <span>Add Meal</span>
+              </button>
+            </div>
+          </div>
+
+          {dayMenus.length === 0 ? (
+            <div className="rounded-3xl border border-gemini-border bg-gemini-elevated p-8 text-center shadow-[var(--card-shadow)]">
+              <p className="text-sm text-gemini-muted">
+                No meals set for {activeDayFull} yet.
+              </p>
+            </div>
+          ) : (
+            <div className="grid gap-3 sm:grid-cols-2 lg:grid-cols-3">
+              {dayMenus.map((m) => (
+                <div
+                  key={m.id}
+                  className="flex flex-col justify-between rounded-3xl border border-gemini-border bg-gemini-elevated p-5 shadow-[var(--card-shadow)]"
+                >
+                  <div>
+                    <div className="flex items-start justify-between gap-2">
+                      <div>
+                        <span className="inline-block rounded-full bg-gemini-surface px-2.5 py-0.5 text-[10px] font-semibold uppercase tracking-wider text-gemini-primary">
+                          {activeDayFull}
+                        </span>
+                        <div className="mt-1.5 text-base font-semibold text-gemini-text">{m.meal}</div>
+                      </div>
+                      <div className="flex items-center gap-1">
+                        <button
+                          type="button"
+                          onClick={() => {
+                            setEditingMenuId(m.id);
+                            setMenuForm({
+                              day: m.day || menuDay,
+                              meal: m.meal,
+                              items: m.items,
+                              allergen: m.allergen ?? '',
+                            });
+                            setMenuModalOpen(true);
+                          }}
+                          aria-label={`Edit ${m.meal}`}
+                          title="Edit meal"
+                          className="flex h-8 w-8 items-center justify-center rounded-full text-gemini-muted hover:bg-gemini-hover hover:text-gemini-text"
+                        >
+                          <Icon name="edit" size={16} />
+                        </button>
+                        <button
+                          type="button"
+                          disabled={savingMenu}
+                          onClick={() => {
+                            const next = allMenus.filter((item) => item.id !== m.id);
+                            void saveMenusList(next, `Removed ${m.meal} from ${activeDayFull}.`);
+                          }}
+                          aria-label={`Delete ${m.meal}`}
+                          title="Remove meal"
+                          className="flex h-8 w-8 items-center justify-center rounded-full text-gemini-muted hover:bg-red-500/10 hover:text-red-600"
+                        >
+                          <Icon name="delete" size={16} />
+                        </button>
+                      </div>
+                    </div>
+                    <p className="mt-2 text-sm text-gemini-muted">{m.items}</p>
+                  </div>
+                  {m.allergen && (
+                    <div className="mt-3 inline-flex w-fit rounded-full bg-amber-100 px-2.5 py-0.5 text-[11px] font-medium text-amber-800 dark:bg-amber-950/50 dark:text-amber-200">
+                      Allergen note: {m.allergen}
+                    </div>
+                  )}
+                </div>
+              ))}
+            </div>
+          )}
+
+          {menuModalOpen && (
+            <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/50 p-4">
+              <form
+                onSubmit={(e) => {
+                  e.preventDefault();
+                  if (!menuForm.meal.trim() || !menuForm.items.trim()) {
+                    notify('Please enter both a meal name and food items.');
+                    return;
+                  }
+                  const entry = {
+                    id: editingMenuId ?? `menu-${Date.now()}`,
+                    day: menuForm.day,
+                    meal: menuForm.meal.trim(),
+                    items: menuForm.items.trim(),
+                    ...(menuForm.allergen.trim() ? { allergen: menuForm.allergen.trim() } : {}),
+                  };
+                  const nextMenus = editingMenuId
+                    ? allMenus.map((item) => (item.id === editingMenuId ? entry : item))
+                    : [...allMenus, entry];
+                  setMenuDay(menuForm.day);
+                  void saveMenusList(
+                    nextMenus,
+                    editingMenuId
+                      ? `Updated ${entry.meal} for ${entry.day}.`
+                      : `Added ${entry.meal} for ${entry.day}.`,
+                  );
+                }}
+                className="w-full max-w-md space-y-4 rounded-3xl border border-gemini-border bg-gemini-elevated p-6 shadow-xl"
+              >
+                <div className="flex items-center justify-between">
+                  <h2 className="text-lg font-semibold text-gemini-text">
+                    {editingMenuId ? 'Edit Meal' : 'Add Meal'}
+                  </h2>
+                  <button
+                    type="button"
+                    onClick={() => setMenuModalOpen(false)}
+                    className="flex h-8 w-8 items-center justify-center rounded-full text-gemini-muted hover:bg-gemini-hover"
+                    aria-label="Close"
+                  >
+                    <Icon name="close" size={18} />
+                  </button>
+                </div>
+
+                <div>
+                  <label className="mb-1.5 block text-xs font-medium text-gemini-muted">Day</label>
+                  <div className="flex flex-wrap gap-1.5">
+                    {MENU_DAYS.map((d) => (
+                      <button
+                        key={d.key}
+                        type="button"
+                        onClick={() => setMenuForm((f) => ({ ...f, day: d.key }))}
+                        className={`rounded-full px-3 py-1 text-xs font-medium transition ${
+                          menuForm.day === d.key
+                            ? 'bg-gemini-pill text-gemini-pillText'
+                            : 'border border-gemini-border bg-gemini-surface text-gemini-text hover:bg-gemini-hover'
+                        }`}
+                      >
+                        {d.key}
+                      </button>
+                    ))}
+                  </div>
+                </div>
+
+                <div>
+                  <label className="mb-1.5 block text-xs font-medium text-gemini-muted">Meal Slot</label>
+                  <div className="mb-2 flex flex-wrap gap-1.5">
+                    {['Morning Snack', 'Hot Lunch', 'Afternoon Snack', 'Milk / Hydration'].map((preset) => (
+                      <button
+                        key={preset}
+                        type="button"
+                        onClick={() => setMenuForm((f) => ({ ...f, meal: preset }))}
+                        className={`rounded-full px-2.5 py-1 text-[11px] font-medium transition ${
+                          menuForm.meal === preset
+                            ? 'bg-gemini-hover text-gemini-primary'
+                            : 'bg-gemini-surface text-gemini-muted hover:text-gemini-text'
+                        }`}
+                      >
+                        {preset}
+                      </button>
+                    ))}
+                  </div>
+                  <input
+                    type="text"
+                    value={menuForm.meal}
+                    onChange={(e) => setMenuForm((f) => ({ ...f, meal: e.target.value }))}
+                    placeholder="e.g. Morning Snack"
+                    required
+                    className="w-full rounded-2xl border border-gemini-border bg-gemini-surfaceAlt px-3.5 py-2.5 text-sm text-gemini-text focus:border-gemini-primary focus:outline-none"
+                  />
+                </div>
+
+                <div>
+                  <label className="mb-1.5 block text-xs font-medium text-gemini-muted">Menu Items</label>
+                  <textarea
+                    rows={3}
+                    value={menuForm.items}
+                    onChange={(e) => setMenuForm((f) => ({ ...f, items: e.target.value }))}
+                    placeholder="e.g. Apple slices, oats porridge, warm milk"
+                    required
+                    className="w-full rounded-2xl border border-gemini-border bg-gemini-surfaceAlt px-3.5 py-2.5 text-sm text-gemini-text focus:border-gemini-primary focus:outline-none"
+                  />
+                </div>
+
+                <div>
+                  <label className="mb-1.5 block text-xs font-medium text-gemini-muted">
+                    Allergen Note (optional)
+                  </label>
+                  <input
+                    type="text"
+                    value={menuForm.allergen}
+                    onChange={(e) => setMenuForm((f) => ({ ...f, allergen: e.target.value }))}
+                    placeholder="e.g. Dairy, Gluten, Nuts"
+                    className="w-full rounded-2xl border border-gemini-border bg-gemini-surfaceAlt px-3.5 py-2.5 text-sm text-gemini-text focus:border-gemini-primary focus:outline-none"
+                  />
+                </div>
+
+                <div className="flex justify-end gap-2 pt-1">
+                  <button
+                    type="button"
+                    onClick={() => setMenuModalOpen(false)}
+                    className="rounded-full border border-gemini-border px-4 py-2 text-xs font-medium text-gemini-text hover:bg-gemini-hover"
+                  >
+                    Cancel
+                  </button>
+                  <button
+                    type="submit"
+                    disabled={savingMenu}
+                    className="rounded-full bg-gemini-pill px-5 py-2 text-xs font-semibold text-gemini-pillText disabled:opacity-50"
+                  >
+                    {savingMenu ? 'Saving...' : editingMenuId ? 'Save Changes' : 'Add Meal'}
+                  </button>
+                </div>
+              </form>
+            </div>
+          )}
+        </div>
+        );
+      })()}
 
       {tab === 'settings' && (
         <form
@@ -5194,6 +5859,8 @@ export default function AdminPortalPage() {
         </form>
       )}
 
+      {tab === 'settings' && <PaymentGatewaySettings notify={notify} />}
+
       {tab === 'expenses' && (() => {
         const now = new Date();
         const pad2 = (n: number) => String(n).padStart(2, '0');
@@ -5230,14 +5897,15 @@ export default function AdminPortalPage() {
         return (
         <div className="space-y-4">
           <div className="flex flex-wrap items-center justify-between gap-3">
-            <div>
-              <h1 className="google-sans-flex text-2xl font-normal">Expenses</h1>
-              <p className="mt-0.5 text-xs text-gemini-muted">
-                {filteredExpenses.length} {filteredExpenses.length === 1 ? 'expense' : 'expenses'} · Total ₹
-                {filteredTotal.toLocaleString('en-IN')}
-              </p>
-            </div>
-            <div className="flex flex-wrap items-center gap-1.5">
+            <h1 className="google-sans-flex text-2xl font-normal">Expenses</h1>
+            <div className="flex flex-wrap items-center gap-2">
+              <div className="rounded-2xl border border-amber-500/30 bg-amber-500/10 px-4 py-2 text-xs">
+                <span className="text-amber-800 dark:text-amber-200">Total Expense: </span>
+                <strong className="font-mono text-sm text-amber-900 dark:text-amber-100">
+                  ₹{filteredTotal.toLocaleString('en-IN')}
+                </strong>
+              </div>
+              <div className="flex flex-wrap items-center gap-1.5">
               <button
                 type="button"
                 onClick={() => shiftExpenseMonth(-1)}
@@ -5289,6 +5957,7 @@ export default function AdminPortalPage() {
               >
                 All
               </button>
+              </div>
             </div>
           </div>
 
@@ -5595,188 +6264,33 @@ export default function AdminPortalPage() {
         );
       })()}
 
-      {tab === 'learning' && (() => {
-        const allItems = learningQuery.data?.items ?? [];
-        const q = search.trim().toLowerCase();
-        const filteredItems = allItems.filter((item) => {
-          if (learningRoomFilter !== 'ALL' && item.room_id !== learningRoomFilter) return false;
-          if (learningTeacherFilter !== 'ALL' && item.teacher_id !== learningTeacherFilter) return false;
-          if (!q) return true;
-          const dataText = JSON.stringify(item.data ?? {}).toLowerCase();
-          return (
-            item.student_name.toLowerCase().includes(q) ||
-            item.room_name.toLowerCase().includes(q) ||
-            item.teacher_name.toLowerCase().includes(q) ||
-            item.type.toLowerCase().includes(q) ||
-            dataText.includes(q)
-          );
-        });
-
-        const describeActivity = (item: (typeof allItems)[number]) => {
-          const d = item.data ?? {};
-          const title =
-            (typeof d.title === 'string' && d.title) ||
-            (typeof d.subject === 'string' && d.subject) ||
-            (typeof d.activity === 'string' && d.activity) ||
-            (typeof d.topic === 'string' && d.topic) ||
-            formatLabel(item.type);
-          const note =
-            (typeof d.notes === 'string' && d.notes) ||
-            (typeof d.note === 'string' && d.note) ||
-            (typeof d.description === 'string' && d.description) ||
-            (typeof d.meal === 'string' && d.meal) ||
-            '';
-          return { title, note };
-        };
-
+      {tab === 'paperwork' && (() => {
+        const forms = settingsQuery.data?.settings?.paperwork ?? [];
         return (
-          <div className="space-y-5">
-            <div className="flex flex-wrap items-center justify-between gap-3">
-              <div>
-                <h1 className="google-sans-flex text-2xl font-normal">Learning & Classroom Activities</h1>
-                <p className="mt-1 text-xs text-gemini-muted">
-                  See what teachers are teaching students, classroom subjects, and logged activities.
-                </p>
-              </div>
-              <div className="flex flex-wrap items-center gap-2">
-                <select
-                  value={learningRoomFilter}
-                  onChange={(e) => setLearningRoomFilter(e.target.value)}
-                  className="rounded-full border border-gemini-border bg-gemini-surfaceAlt px-3.5 py-1.5 text-xs focus:outline-none"
-                >
-                  <option value="ALL">All Classes</option>
-                  {roomsList.map((r) => (
-                    <option key={r.id} value={r.id}>
-                      {r.name}
-                    </option>
-                  ))}
-                </select>
-                <select
-                  value={learningTeacherFilter}
-                  onChange={(e) => setLearningTeacherFilter(e.target.value)}
-                  className="rounded-full border border-gemini-border bg-gemini-surfaceAlt px-3.5 py-1.5 text-xs focus:outline-none"
-                >
-                  <option value="ALL">All Teachers</option>
-                  {staffList.map((st) => (
-                    <option key={st.id} value={st.user_id}>
-                      {st.full_name}
-                    </option>
-                  ))}
-                </select>
-              </div>
-            </div>
-
-            {/* Class Subjects & Activities Overview */}
-            {roomsList.some((r) =>
-              r.fee_items.some((f) => f.category === 'SUBJECT' || f.category === 'ACTIVITY'),
-            ) && (
-              <div className="grid gap-3 sm:grid-cols-2 lg:grid-cols-3">
-                {roomsList
-                  .filter((r) =>
-                    r.fee_items.some((f) => f.category === 'SUBJECT' || f.category === 'ACTIVITY'),
-                  )
-                  .map((r) => (
-                    <div
-                      key={r.id}
-                      className="rounded-3xl border border-gemini-border bg-gemini-surfaceAlt p-4"
-                    >
-                      <div className="flex items-center justify-between gap-2">
-                        <span className="text-sm font-medium text-gemini-text">{r.name}</span>
-                        {r.class_code && (
-                          <span className="rounded-full bg-gemini-surface px-2 py-0.5 font-mono text-[11px] text-gemini-primary">
-                            {r.class_code}
-                          </span>
-                        )}
-                      </div>
-                      <div className="mt-2 flex flex-wrap gap-1.5">
-                        {r.fee_items
-                          .filter((f) => f.category === 'SUBJECT' || f.category === 'ACTIVITY')
-                          .map((item) => (
-                            <span
-                              key={item.id}
-                              className="rounded-full bg-gemini-pill px-2.5 py-0.5 text-[11px] font-medium text-gemini-pillText"
-                            >
-                              {item.title}
-                            </span>
-                          ))}
-                      </div>
-                    </div>
-                  ))}
-              </div>
-            )}
-
-            {/* Live Teacher Learning & Activity Log */}
-            <div className="space-y-2.5">
-              {filteredItems.map((item) => {
-                const { title, note } = describeActivity(item);
-                return (
-                  <div
-                    key={item.id}
-                    className="flex flex-wrap items-start justify-between gap-3 rounded-3xl border border-gemini-border bg-gemini-surfaceAlt p-4"
-                  >
-                    <div className="min-w-0 space-y-1">
-                      <div className="flex flex-wrap items-center gap-2">
-                        <span className="rounded-full bg-gemini-pill px-2.5 py-0.5 text-[11px] font-medium text-gemini-pillText">
-                          {formatLabel(item.type)}
-                        </span>
-                        <span className="font-medium text-gemini-text">{title}</span>
-                      </div>
-                      {note && <p className="text-xs text-gemini-muted">{note}</p>}
-                      <div className="flex flex-wrap items-center gap-2 text-xs text-gemini-muted">
-                        <span>
-                          Student: <strong className="text-gemini-text">{item.student_name}</strong>
-                          {item.student_code ? ` (${item.student_code})` : ''}
-                        </span>
-                        <span>· Class: {item.room_name}</span>
-                        <span>· Taught by: {item.teacher_name}</span>
-                      </div>
-                    </div>
-                    <div className="shrink-0 font-mono text-[11px] text-gemini-muted">
-                      {new Date(item.occurred_at).toLocaleString('en-IN', {
-                        day: '2-digit',
-                        month: 'short',
-                        hour: '2-digit',
-                        minute: '2-digit',
-                      })}
-                    </div>
-                  </div>
-                );
-              })}
-
-              {filteredItems.length === 0 && (
-                <div className="rounded-3xl border border-gemini-border bg-gemini-surfaceAlt p-6 text-center text-xs text-gemini-muted">
-                  {learningQuery.isLoading
-                    ? 'Loading classroom learning & activities...'
-                    : 'No learning sessions or activities logged by teachers yet.'}
-                </div>
-              )}
-            </div>
-          </div>
-        );
-      })()}
-
-      {tab === 'paperwork' && (
         <div className="space-y-4">
           <h1 className="google-sans-flex text-2xl font-normal">Paperwork & Forms</h1>
+          {forms.length === 0 ? (
+            <div className="rounded-3xl border border-gemini-border bg-gemini-surfaceAlt p-6 text-sm text-gemini-muted">
+              No paperwork forms configured yet.
+            </div>
+          ) : (
           <div className="space-y-2.5">
-            {[
-              { form: 'Immunization & Medical Clearance Form', completion: '92%' },
-              { form: 'Authorized Pickup & Emergency Contact Packet', completion: '100%' },
-              { form: 'Annual Parent Handbook Acknowledgement', completion: '88%' },
-            ].map((item) => (
+            {forms.map((item) => (
               <div
-                key={item.form}
+                key={item.id}
                 className="flex items-center justify-between rounded-3xl border border-gemini-border bg-gemini-surfaceAlt p-4"
               >
-                <span className="font-medium">{item.form}</span>
+                <span className="font-medium">{item.title}</span>
                 <span className="rounded-full bg-gemini-pill px-3 py-1 font-mono text-xs text-gemini-pillText">
-                  {item.completion} complete
+                  {item.completion_pct}% complete
                 </span>
               </div>
             ))}
           </div>
+          )}
         </div>
-      )}
+        );
+      })()}
 
       {tab === 'subscription' && (() => {
         const current = subStatusQuery.data;
@@ -7545,7 +8059,7 @@ export default function AdminPortalPage() {
 
             <div className="mt-4 flex flex-col items-center gap-4">
               <div
-                className={`relative overflow-hidden border-2 border-gemini-primary bg-white ${
+                className={`relative overflow-hidden border-2 border-gemini-primary bg-gemini-elevated ${
                   imageEditorTarget === 'signature'
                     ? 'h-28 w-72 rounded-2xl'
                     : 'h-40 w-40 rounded-full'
@@ -7707,6 +8221,12 @@ export default function AdminPortalPage() {
             </div>
           </div>
         </div>
+      )}
+      {receiptPreviewData && (
+        <ReceiptPreview
+          data={receiptPreviewData}
+          onClose={() => setReceiptPreviewData(null)}
+        />
       )}
     </NotebookShell>
   );

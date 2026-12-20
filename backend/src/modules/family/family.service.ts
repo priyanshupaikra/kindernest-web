@@ -1087,16 +1087,74 @@ export class FamilyService {
 
       const branch = ctx.branchId
         ? await tx.branch.findUnique({ where: { id: ctx.branchId }, select: { settings: true } })
-        : null;
+        : await tx.branch.findFirst({ where: { organizationId: ctx.orgId }, select: { settings: true } });
       const settings = (branch?.settings ?? {}) as Record<string, unknown>;
+      const menus = Array.isArray(settings.menus) ? settings.menus : [];
 
       return {
+        menus,
         menu: settings.menu ?? { breakfast: [], lunch: [], snack: [] },
         child_allergens: allergies.map((a) => ({
           student_id: a.studentId,
           allergens: a.allergens,
           badge_color: '#DC2626',
         })),
+      };
+    });
+  }
+
+  async getClassSchedule(ctx: TenantContext, studentId?: string) {
+    return this.prisma.withTenantContext(ctx, async (tx) => {
+      const links = await this.getApprovedGuardianships(tx, ctx);
+      const targetLink = studentId
+        ? links.find((l) => l.studentId === studentId)
+        : links[0];
+      if (!targetLink) {
+        return { room_id: null, room_name: null, schedules: [] };
+      }
+
+      const student = await tx.student.findUnique({
+        where: { id: targetLink.studentId },
+        select: {
+          branchId: true,
+          roomAssignments: {
+            where: { assignedTo: null },
+            include: { room: { select: { id: true, name: true, classCode: true } } },
+            take: 1,
+          },
+        },
+      });
+      const room = student?.roomAssignments[0]?.room ?? null;
+      if (!student || !room) {
+        return { room_id: null, room_name: null, schedules: [] };
+      }
+
+      const branch = await tx.branch.findUnique({
+        where: { id: student.branchId },
+        select: { settings: true },
+      });
+      const settings = (branch?.settings ?? {}) as Record<string, unknown>;
+      const allSchedules = Array.isArray(settings.schedules)
+        ? (settings.schedules as Array<{
+            id: string;
+            day?: string;
+            time?: string;
+            end_time?: string;
+            block?: string;
+            room_id?: string | null;
+            room?: string;
+          }>)
+        : [];
+
+      const classSchedules = allSchedules.filter(
+        (s) => s.room_id === room.id || s.room === room.name,
+      );
+
+      return {
+        room_id: room.id,
+        room_name: room.name,
+        class_code: room.classCode,
+        schedules: classSchedules,
       };
     });
   }

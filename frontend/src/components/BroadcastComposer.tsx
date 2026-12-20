@@ -179,9 +179,6 @@ export function BroadcastComposer({ roleScope, onSent }: BroadcastComposerProps)
           </span>
           <div>
             <h1 className="google-sans-flex text-xl font-normal">Broadcast Message</h1>
-            <p className="text-xs text-gemini-muted">
-              Send targeted notifications globally or directly to individuals.
-            </p>
           </div>
         </div>
 

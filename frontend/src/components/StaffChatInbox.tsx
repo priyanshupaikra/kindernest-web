@@ -1,8 +1,16 @@
 'use client';
 
-import { useQuery } from '@tanstack/react-query';
+import { useQuery, useQueryClient } from '@tanstack/react-query';
 import React, { useEffect, useRef, useState } from 'react';
-import { apiFetch, PortalRole } from '../lib/api';
+import { apiFetch, getSession, PortalRole } from '../lib/api';
+import {
+  addPendingMessage,
+  confirmPendingMessage,
+  newClientMsgId,
+  removePendingMessage,
+  tickState,
+  useMarkThreadRead,
+} from '../lib/chatClient';
 import { Icon } from './Icon';
 
 interface StaffChatInboxProps {
@@ -28,9 +36,8 @@ export function StaffChatInbox({ mode, channel = 'ALL', searchQuery = '' }: Staf
   const roleOverride: PortalRole = mode === 'ADMIN' ? 'BRANCH_ADMIN' : 'TEACHER';
   const [selectedThreadId, setSelectedThreadId] = useState<string | null>(null);
   const [draft, setDraft] = useState('');
-  const [sending, setSending] = useState(false);
-  const sendingRef = useRef(false);
   const messagesEndRef = useRef<HTMLDivElement>(null);
+  const queryClient = useQueryClient();
 
   const threadsQuery = useQuery({
     queryKey: ['staff-chat-threads', mode],
@@ -48,7 +55,8 @@ export function StaffChatInbox({ mode, channel = 'ALL', searchQuery = '' }: Staf
           messages?: Array<{ body: string; createdAt: string }>;
         }>;
       }>('/messages/threads', { roleOverride }),
-    refetchInterval: 3000,
+    // Live updates arrive over the WebSocket; polling is only a safety net.
+    refetchInterval: 20000,
     retry: false,
   });
 
@@ -93,8 +101,11 @@ export function StaffChatInbox({ mode, channel = 'ALL', searchQuery = '' }: Staf
     queryKey: ['staff-chat-messages', mode, activeThread?.id],
     queryFn: () =>
       apiFetch<{
+        peer_read_at?: string | null;
         messages: Array<{
           id: string;
+          client_msg_id?: string;
+          _pending?: boolean;
           sender_name: string;
           sender_role: string;
           body: string;
@@ -109,12 +120,20 @@ export function StaffChatInbox({ mode, channel = 'ALL', searchQuery = '' }: Staf
         }>;
       }>(`/messages/threads/${activeThread!.id}/messages`, { roleOverride }),
     enabled: Boolean(activeThread?.id),
-    refetchInterval: 2000,
+    refetchInterval: 15000,
     retry: false,
   });
 
   const messages = messagesQuery.data?.messages ?? [];
+  const peerReadAt = messagesQuery.data?.peer_read_at ?? null;
   const lastMessageId = messages[messages.length - 1]?.id ?? null;
+
+  useMarkThreadRead({
+    readPath: activeThread?.id ? `/messages/threads/${activeThread.id}/read` : null,
+    lastMessageId,
+    enabled: Boolean(activeThread?.id),
+    roleOverride,
+  });
 
   useEffect(() => {
     messagesEndRef.current?.scrollIntoView?.({ behavior: 'auto', block: 'end' });
@@ -122,26 +141,33 @@ export function StaffChatInbox({ mode, channel = 'ALL', searchQuery = '' }: Staf
 
   const handleSend = async (e: React.FormEvent) => {
     e.preventDefault();
-    if (sendingRef.current || sending) return;
     const text = draft.trim();
     if (!text || !activeThread?.id) return;
     const body = text;
-    sendingRef.current = true;
-    setSending(true);
+    const threadId = activeThread.id;
+    const queryKey = ['staff-chat-messages', mode, threadId] as const;
+    const clientMsgId = newClientMsgId();
+    // WhatsApp-style: bubble appears and the box clears immediately; the request runs behind it.
+    setDraft('');
+    addPendingMessage(queryClient, queryKey, clientMsgId, body, getSession().fullName ?? 'You');
     try {
-      await apiFetch(`/messages/threads/${activeThread.id}/messages`, {
-        method: 'POST',
-        roleOverride,
-        body: JSON.stringify({
-          topic: mode === 'ADMIN' ? 'Admin' : 'Teacher',
-          body,
-        }),
-      });
-      setDraft('');
-      await Promise.all([messagesQuery.refetch(), threadsQuery.refetch()]);
-    } finally {
-      sendingRef.current = false;
-      setSending(false);
+      const sent = await apiFetch<{ id: string; createdAt: string; body: string }>(
+        `/messages/threads/${threadId}/messages`,
+        {
+          method: 'POST',
+          roleOverride,
+          body: JSON.stringify({
+            topic: mode === 'ADMIN' ? 'Admin' : 'Teacher',
+            body,
+            client_msg_id: clientMsgId,
+          }),
+        },
+      );
+      confirmPendingMessage(queryClient, queryKey, clientMsgId, sent);
+      void queryClient.invalidateQueries({ queryKey: ['staff-chat-threads'] });
+    } catch {
+      removePendingMessage(queryClient, queryKey, clientMsgId);
+      setDraft(body);
     }
   };
 
@@ -355,7 +381,17 @@ export function StaffChatInbox({ mode, channel = 'ALL', searchQuery = '' }: Staf
                                 }`}
                               >
                                 <span>{formatTime(m.createdAt)}</span>
-                                {m.is_mine && <Icon name="done_all" size={13} />}
+                                {m.is_mine &&
+                                  (() => {
+                                    const t = tickState(m, peerReadAt);
+                                    return t === 'pending' ? (
+                                      <Icon name="schedule" size={13} />
+                                    ) : t === 'read' ? (
+                                      <Icon name="done_all" size={13} className="!text-sky-300" />
+                                    ) : (
+                                      <Icon name="done" size={13} />
+                                    );
+                                  })()}
                               </span>
                             </div>
                           </>
@@ -401,7 +437,7 @@ export function StaffChatInbox({ mode, channel = 'ALL', searchQuery = '' }: Staf
               />
               <button
                 type="submit"
-                disabled={sending || !draft.trim()}
+                disabled={!draft.trim()}
                 aria-label="Send reply"
                 className="flex h-10 w-10 shrink-0 items-center justify-center rounded-full bg-gemini-pill text-white transition hover:opacity-90 disabled:opacity-50"
               >

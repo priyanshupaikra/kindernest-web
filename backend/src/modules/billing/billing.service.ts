@@ -910,7 +910,7 @@ export class BillingService {
     dueDate: Date;
     createdAt: Date;
     lines?: Array<{ id: string; description: string; amountMinor: bigint }>;
-    payments?: Array<{ id: string; amountMinor: bigint; status: string; createdAt: Date }>;
+    payments?: Array<{ id: string; amountMinor: bigint; status: string; createdAt: Date; providerRef?: string | null }>;
   }) {
     const paidMinor = (inv.payments ?? [])
       .filter((p) => p.status === 'SETTLED')
@@ -946,6 +946,9 @@ export class BillingService {
               amount_minor: Number(p.amountMinor),
               status: p.status,
               created_at: p.createdAt.toISOString(),
+              // Offline = recorded by the school (cash/UPI/cheque…); otherwise paid through a gateway.
+              mode: p.providerRef?.startsWith('manual_') ? 'OFFLINE' : 'ONLINE',
+              method: p.providerRef?.startsWith('manual_') ? (p.providerRef.split('_')[1] ?? 'CASH') : 'ONLINE',
             })),
           }
         : {}),

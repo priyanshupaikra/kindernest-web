@@ -1,14 +1,24 @@
 'use client';
 
-import { useQuery } from '@tanstack/react-query';
+import { useQuery, useQueryClient } from '@tanstack/react-query';
 import React, { useEffect, useRef, useState } from 'react';
 import { AllergyBadge } from '../../components/AllergyBadge';
 import { Icon } from '../../components/Icon';
+import { ReceiptPreview } from '../../components/ReceiptPreview';
+import type { ReceiptData } from '../../lib/receipt';
 import { MediaGalleryItem, MediaMasonryGallery } from '../../components/MediaMasonryGallery';
 import { NotebookShell } from '../../components/NotebookShell';
 import { apiFetch, getSession, uploadMediaFile } from '../../lib/api';
 import { openCashfreeCheckout } from '../../lib/cashfree';
 import { openRazorpayCheckout } from '../../lib/razorpay';
+import {
+  addPendingMessage,
+  confirmPendingMessage,
+  newClientMsgId,
+  removePendingMessage,
+  tickState,
+  useMarkThreadRead,
+} from '../../lib/chatClient';
 
 type FamilyTab = 'feed' | 'media' | 'billing' | 'chat' | 'safety' | 'pickups' | 'learning';
 type FamilyModal = null | 'pickup' | 'pay' | 'allergy';
@@ -25,8 +35,7 @@ export default function FamilyPortalPage() {
   const [feedFilter, setFeedFilter] = useState<'ALL' | 'PHOTOS' | 'VIDEOS'>('ALL');
   const [chatInput, setChatInput] = useState('');
   const [chatPhotoDraft, setChatPhotoDraft] = useState<string | null>(null);
-  const [sendingChat, setSendingChat] = useState(false);
-  const sendingChatRef = useRef(false);
+  const queryClient = useQueryClient();
   const chatFileInputRef = useRef<HTMLInputElement>(null);
   const chatMessagesEndRef = useRef<HTMLDivElement>(null);
   const feedEndRef = useRef<HTMLDivElement>(null);
@@ -131,8 +140,55 @@ export default function FamilyPortalPage() {
           messages?: Array<{ body: string; createdAt: string }>;
         }>;
       }>('/family/threads', { roleOverride: 'PARENT' }),
-    refetchInterval: tab === 'chat' ? 10000 : false,
+    refetchInterval: tab === 'chat' ? 20000 : false,
     retry: 2,
+  });
+
+  const schoolMenuQuery = useQuery({
+    queryKey: ['family-school-menu'],
+    queryFn: () =>
+      apiFetch<{
+        menus: Array<{
+          id: string;
+          day?: 'Mon' | 'Tue' | 'Wed' | 'Thu' | 'Fri' | 'Sat';
+          meal: string;
+          items: string;
+          allergen?: string;
+        }>;
+      }>('/family/menu', { roleOverride: 'PARENT' }),
+    retry: 1,
+  });
+
+  const [schoolMenuDay, setSchoolMenuDay] = useState<'Mon' | 'Tue' | 'Wed' | 'Thu' | 'Fri' | 'Sat'>(() => {
+    const wd = new Date().getDay(); // 0=Sun..6=Sat
+    const keys: Array<'Mon' | 'Tue' | 'Wed' | 'Thu' | 'Fri' | 'Sat'> = ['Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat'];
+    return wd >= 1 && wd <= 6 ? keys[wd - 1] : 'Mon';
+  });
+
+  const classScheduleQuery = useQuery({
+    queryKey: ['family-class-schedule'],
+    queryFn: () =>
+      apiFetch<{
+        room_id: string | null;
+        room_name: string | null;
+        class_code?: string | null;
+        schedules: Array<{
+          id: string;
+          day?: 'Mon' | 'Tue' | 'Wed' | 'Thu' | 'Fri' | 'Sat';
+          time: string;
+          end_time?: string;
+          block: string;
+          room_id?: string | null;
+          room: string;
+        }>;
+      }>('/family/schedule', { roleOverride: 'PARENT' }),
+    retry: 1,
+  });
+
+  const [classScheduleDay, setClassScheduleDay] = useState<'Mon' | 'Tue' | 'Wed' | 'Thu' | 'Fri' | 'Sat'>(() => {
+    const wd = new Date().getDay();
+    const keys: Array<'Mon' | 'Tue' | 'Wed' | 'Thu' | 'Fri' | 'Sat'> = ['Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat'];
+    return wd >= 1 && wd <= 6 ? keys[wd - 1] : 'Mon';
   });
 
   const threadsList = threadsQuery.data?.threads ?? [];
@@ -153,8 +209,11 @@ export default function FamilyPortalPage() {
     queryKey: ['family-thread-messages', activeThread?.id],
     queryFn: () =>
       apiFetch<{
+        peer_read_at?: string | null;
         messages: Array<{
           id: string;
+          client_msg_id?: string;
+          _pending?: boolean;
           sender_name: string;
           sender_role: string;
           body: string;
@@ -164,7 +223,8 @@ export default function FamilyPortalPage() {
         }>;
       }>(`/family/threads/${activeThread!.id}/messages`, { roleOverride: 'PARENT' }),
     enabled: Boolean(activeThread?.id) && tab === 'chat',
-    refetchInterval: tab === 'chat' ? 5000 : false,
+    // Live updates arrive over the WebSocket; polling is only a safety net.
+    refetchInterval: tab === 'chat' ? 15000 : false,
     retry: 2,
   });
 
@@ -279,6 +339,7 @@ export default function FamilyPortalPage() {
   };
 
   const liveChatMessages = messagesQuery.data?.messages;
+  const chatPeerReadAt = messagesQuery.data?.peer_read_at ?? null;
   const lastLiveChatMessageId = liveChatMessages?.[liveChatMessages.length - 1]?.id ?? null;
 
   const liveFeedCount = feedQuery.data?.items?.length ?? 0;
@@ -297,40 +358,55 @@ export default function FamilyPortalPage() {
   }, [tab, activeChannel, activeThread?.id, liveChatMessages?.length, lastLiveChatMessageId]);
 
   const sendChatMessage = async (text: string) => {
-    if (sendingChatRef.current || sendingChat) return;
     const trimmed = text.trim();
     if (!trimmed && !chatPhotoDraft) return;
     const body = chatPhotoDraft ? `[PHOTO:${chatPhotoDraft}]${trimmed ? `\n${trimmed}` : ''}` : trimmed;
-    sendingChatRef.current = true;
-    setSendingChat(true);
+    let targetThread = activeThread;
+    if (!targetThread?.id) {
+      const refetched = await threadsQuery.refetch();
+      targetThread = findChannelThread(refetched.data?.threads ?? []);
+    }
+    if (!targetThread?.id) {
+      notify('Chat thread is not ready yet. Please refresh and try again.');
+      return;
+    }
+    const threadId = targetThread.id;
+    const queryKey = ['family-thread-messages', threadId] as const;
+    const clientMsgId = newClientMsgId();
+    const photoDraft = chatPhotoDraft;
+    // WhatsApp-style: bubble appears and the box clears immediately; the request runs behind it.
+    setChatInput('');
+    setChatPhotoDraft(null);
+    addPendingMessage(queryClient, queryKey, clientMsgId, body, getSession().fullName ?? 'You');
     try {
-      let targetThread = activeThread;
-      if (!targetThread?.id) {
-        const refetched = await threadsQuery.refetch();
-        targetThread = findChannelThread(refetched.data?.threads ?? []);
-      }
-      if (!targetThread?.id) {
-        notify('Chat thread is not ready yet. Please refresh and try again.');
-        return;
-      }
-      await apiFetch(`/family/threads/${targetThread.id}/messages`, {
-        method: 'POST',
-        roleOverride: 'PARENT',
-        body: JSON.stringify({
-          topic: activeChannel === 'ADMIN' ? 'Admin' : 'Teacher',
-          body,
-        }),
-      });
-      setChatInput('');
-      setChatPhotoDraft(null);
-      await Promise.all([messagesQuery.refetch(), threadsQuery.refetch()]);
+      const sent = await apiFetch<{ id: string; createdAt: string; body: string }>(
+        `/family/threads/${threadId}/messages`,
+        {
+          method: 'POST',
+          roleOverride: 'PARENT',
+          body: JSON.stringify({
+            topic: activeChannel === 'ADMIN' ? 'Admin' : 'Teacher',
+            body,
+            client_msg_id: clientMsgId,
+          }),
+        },
+      );
+      confirmPendingMessage(queryClient, queryKey, clientMsgId, sent);
+      void queryClient.invalidateQueries({ queryKey: ['family-threads'] });
     } catch (err) {
+      removePendingMessage(queryClient, queryKey, clientMsgId);
+      setChatInput(trimmed);
+      setChatPhotoDraft(photoDraft);
       notify(err instanceof Error ? err.message : 'Unable to send message.');
-    } finally {
-      sendingChatRef.current = false;
-      setSendingChat(false);
     }
   };
+
+  useMarkThreadRead({
+    readPath: activeThread?.id ? `/family/threads/${activeThread.id}/read` : null,
+    lastMessageId: liveChatMessages?.[liveChatMessages.length - 1]?.id ?? null,
+    enabled: tab === 'chat' && Boolean(activeThread?.id),
+    roleOverride: 'PARENT',
+  });
 
   const [pickupForm, setPickupForm] = useState({ full_name: '', relation: '', phone: '', is_one_time: false });
   const [newAllergen, setNewAllergen] = useState('');
@@ -341,6 +417,13 @@ export default function FamilyPortalPage() {
   const [newParentNote, setNewParentNote] = useState('');
   const [parentNotes, setParentNotes] = useState<Array<{ id: string; text: string; author: string; time: string }>>([]);
   const [showFeeDistribution, setShowFeeDistribution] = useState(false);
+  const [receipt, setReceipt] = useState<ReceiptData | null>(null);
+  const meQuery = useQuery({
+    queryKey: ['family', 'me-school'],
+    queryFn: () => apiFetch<{ organization_name?: string | null }>('/me'),
+    staleTime: 600000,
+  });
+  const sess0 = { schoolName: meQuery.data?.organization_name ?? '', fullName: getSession().fullName };
   const [payMode, setPayMode] = useState<'FULL' | 'PARTIAL'>('FULL');
   const [partialAmount, setPartialAmount] = useState('0');
   const [payingRzp, setPayingRzp] = useState(false);
@@ -370,7 +453,7 @@ export default function FamilyPortalPage() {
           currency: string;
           due_date: string;
           lines?: Array<{ id: string; description: string; amount_minor: number }>;
-          payments?: Array<{ id: string; amount_minor: number; status: string; created_at: string }>;
+          payments?: Array<{ id: string; amount_minor: number; status: string; created_at: string; mode?: 'ONLINE' | 'OFFLINE'; method?: string }>;
         }>;
         fee_distribution?: Array<{
           id: string;
@@ -501,6 +584,7 @@ export default function FamilyPortalPage() {
     <NotebookShell
       portalName="Family Portal"
       roleBadge="Parent"
+      playfulFont
       searchPlaceholder="Search updates..."
       searchValue={search}
       onSearchChange={setSearch}
@@ -734,11 +818,11 @@ export default function FamilyPortalPage() {
         <div className="flex min-h-0 flex-1 flex-col overflow-hidden">
           {/* Fixed Top Header: Class Interaction & Today's In/Out Status (same layout as Teacher) */}
           <div className="hero-banner-gradient flex shrink-0 flex-wrap items-center justify-between gap-3 border-b border-gemini-border px-5 py-3.5">
-            <h1 className="google-sans-flex text-xl font-bold text-slate-800 dark:text-white">
+            <h1 className="google-sans-flex text-xl font-bold text-gemini-text">
               Class Interaction &amp; Timeline
             </h1>
             <div className="flex flex-wrap items-center gap-2">
-              <span className="inline-flex items-center gap-1.5 rounded-full bg-gemini-elevated px-3.5 py-2 text-xs font-semibold text-gemini-text shadow-sm">
+              <span className="inline-flex items-center gap-1.5 rounded-full border border-gemini-border bg-gemini-elevated px-3.5 py-2 text-xs font-semibold text-gemini-text shadow-[var(--card-shadow)]">
                 {(() => {
                   const statusType =
                     latestAttendance?.event_type ??
@@ -1054,8 +1138,11 @@ export default function FamilyPortalPage() {
               .map((p) => ({
                 id: p.id.slice(0, 12).toUpperCase(),
                 date: p.created_at.slice(0, 10),
-                title: inv.lines?.[0]?.description || 'School Fee Payment',
-                method: 'Razorpay / Online',
+                createdAt: p.created_at,
+                title: invoicesQuery.data?.room_name || childRoomLabel,
+                mode: (p.mode ?? 'ONLINE') as 'ONLINE' | 'OFFLINE',
+                modeMethod: p.method ?? 'ONLINE',
+                method: p.mode === 'OFFLINE' ? 'Offline' : 'Online',
                 type: inv.status === 'PAID' ? ('Full' as const) : ('Partial' as const),
                 amount: Math.round(p.amount_minor / 100),
                 status: 'Paid' as const,
@@ -1326,6 +1413,7 @@ export default function FamilyPortalPage() {
             )}
           </form>
 
+          {receipt && <ReceiptPreview data={receipt} onClose={() => setReceipt(null)} />}
           {/* Payment History */}
           <div className="rounded-3xl border border-gemini-border bg-gemini-elevated p-5 shadow-sm">
             <h2 className="mb-3 text-sm font-bold text-gemini-text">Payment History</h2>
@@ -1353,6 +1441,27 @@ export default function FamilyPortalPage() {
                     <span className="rounded-full bg-emerald-500/15 px-2.5 py-0.5 text-[11px] font-semibold text-emerald-700 dark:text-emerald-300">
                       {p.status}
                     </span>
+                    <button
+                      type="button"
+                      title="Download receipt"
+                      aria-label="Download receipt"
+                      onClick={() =>
+                        setReceipt({
+                          school: sess0.schoolName || 'Play School',
+                          className: invoicesQuery.data?.room_name || childRoomLabel,
+                          student: childFullName,
+                          parent: sess0.fullName ?? '',
+                          amountRupees: p.amount,
+                          paidAt: p.createdAt,
+                          mode: p.mode,
+                          method: p.modeMethod,
+                          receiptNo: `R-${p.id.replace(/-/g, '').slice(0, 8)}`,
+                        })
+                      }
+                      className="flex h-8 w-8 items-center justify-center rounded-full bg-gemini-elevated text-gemini-primary hover:bg-gemini-hover"
+                    >
+                      <Icon name="download" size={18} />
+                    </button>
                   </div>
                 </div>
               ))}
@@ -1550,7 +1659,17 @@ export default function FamilyPortalPage() {
                                 }`}
                               >
                                 <span>{formatTime(m.createdAt)}</span>
-                                {m.is_mine && <Icon name="done_all" size={13} />}
+                                {m.is_mine &&
+                                  (() => {
+                                    const t = tickState({ _pending: (m as { _pending?: boolean })._pending, createdAt: m.createdAt ?? '' }, chatPeerReadAt);
+                                    return t === 'pending' ? (
+                                      <Icon name="schedule" size={13} />
+                                    ) : t === 'read' ? (
+                                      <Icon name="done_all" size={13} className="!text-sky-300" />
+                                    ) : (
+                                      <Icon name="done" size={13} />
+                                    );
+                                  })()}
                               </span>
                             </div>
                           </>
@@ -1678,7 +1797,7 @@ export default function FamilyPortalPage() {
               />
               <button
                 type="submit"
-                disabled={sendingChat || (!chatInput.trim() && !chatPhotoDraft)}
+                disabled={!chatInput.trim() && !chatPhotoDraft}
                 aria-label="Send message"
                 className="flex h-10 w-10 shrink-0 items-center justify-center rounded-full bg-gemini-pill text-white transition hover:opacity-90 disabled:opacity-50"
               >
@@ -2009,6 +2128,179 @@ export default function FamilyPortalPage() {
                 </span>
               </div>
             )}
+
+            {/* School Weekly Menu (Mon–Sat published by Admin) */}
+            {(() => {
+              const MENU_DAYS: Array<{ key: 'Mon' | 'Tue' | 'Wed' | 'Thu' | 'Fri' | 'Sat'; full: string }> = [
+                { key: 'Mon', full: 'Monday' },
+                { key: 'Tue', full: 'Tuesday' },
+                { key: 'Wed', full: 'Wednesday' },
+                { key: 'Thu', full: 'Thursday' },
+                { key: 'Fri', full: 'Friday' },
+                { key: 'Sat', full: 'Saturday' },
+              ];
+              const allMenus = schoolMenuQuery.data?.menus ?? [];
+              const dayMenus = allMenus.filter((m) => (m.day || 'Mon') === schoolMenuDay);
+              const activeDayFull = MENU_DAYS.find((d) => d.key === schoolMenuDay)?.full ?? schoolMenuDay;
+              return (
+                <div className="space-y-3 rounded-3xl border border-gemini-border bg-gemini-surfaceAlt p-4 sm:p-5">
+                  <div className="flex flex-wrap items-center justify-between gap-3">
+                    <div>
+                      <h2 className="text-base font-semibold text-gemini-text">School Weekly Menu</h2>
+                      <p className="text-xs text-gemini-muted">
+                        Meals followed by the play school from Monday to Saturday.
+                      </p>
+                    </div>
+                    <div className="flex flex-wrap gap-1 rounded-full border border-gemini-border bg-gemini-surface p-1">
+                      {MENU_DAYS.map((d) => {
+                        const count = allMenus.filter((m) => (m.day || 'Mon') === d.key).length;
+                        return (
+                          <button
+                            key={d.key}
+                            type="button"
+                            title={d.full}
+                            onClick={() => setSchoolMenuDay(d.key)}
+                            className={`inline-flex items-center gap-1 rounded-full px-3 py-1 text-xs font-medium transition ${
+                              schoolMenuDay === d.key
+                                ? 'bg-gemini-pill text-gemini-pillText shadow-sm'
+                                : 'text-gemini-muted hover:text-gemini-text'
+                            }`}
+                          >
+                            <span>{d.key}</span>
+                            {count > 0 && <span className="font-mono text-[10px] opacity-80">{count}</span>}
+                          </button>
+                        );
+                      })}
+                    </div>
+                  </div>
+
+                  {schoolMenuQuery.isLoading ? (
+                    <div className="py-4 text-xs text-gemini-muted">Loading school menu...</div>
+                  ) : dayMenus.length === 0 ? (
+                    <div className="rounded-2xl border border-gemini-border bg-gemini-elevated p-4 text-center text-xs text-gemini-muted">
+                      No school meals published for {activeDayFull} yet.
+                    </div>
+                  ) : (
+                    <div className="grid gap-3 sm:grid-cols-2 lg:grid-cols-3">
+                      {dayMenus.map((m) => (
+                        <div
+                          key={m.id}
+                          className="rounded-2xl border border-gemini-border bg-gemini-elevated p-4 shadow-[var(--card-shadow)]"
+                        >
+                          <div className="text-sm font-semibold text-gemini-text">{m.meal}</div>
+                          <p className="mt-1 text-xs text-gemini-muted">{m.items}</p>
+                          {m.allergen && (
+                            <div className="mt-2.5 inline-flex rounded-full bg-amber-100 px-2.5 py-0.5 text-[11px] font-medium text-amber-800 dark:bg-amber-950/50 dark:text-amber-200">
+                              Allergen note: {m.allergen}
+                            </div>
+                          )}
+                        </div>
+                      ))}
+                    </div>
+                  )}
+                </div>
+              );
+            })()}
+
+            {/* Connected Class Weekly Schedule (Mon–Sat) */}
+            {(() => {
+              const SCHED_DAYS: Array<{ key: 'Mon' | 'Tue' | 'Wed' | 'Thu' | 'Fri' | 'Sat'; full: string }> = [
+                { key: 'Mon', full: 'Monday' },
+                { key: 'Tue', full: 'Tuesday' },
+                { key: 'Wed', full: 'Wednesday' },
+                { key: 'Thu', full: 'Thursday' },
+                { key: 'Fri', full: 'Friday' },
+                { key: 'Sat', full: 'Saturday' },
+              ];
+              const roomName = classScheduleQuery.data?.room_name || primaryChild?.room || 'Class';
+              const allSchedules = classScheduleQuery.data?.schedules ?? [];
+              const formatTimeLabel = (t: string) => {
+                const m = /^(\d{1,2}):(\d{2})$/.exec(t.trim());
+                if (!m) return t;
+                const h24 = Number(m[1]);
+                const min = m[2];
+                const suffix = h24 >= 12 ? 'PM' : 'AM';
+                const h12 = h24 % 12 === 0 ? 12 : h24 % 12;
+                return `${String(h12).padStart(2, '0')}:${min} ${suffix}`;
+              };
+              const toMinutes = (t: string) => {
+                const m24 = /^(\d{1,2}):(\d{2})$/.exec(t.trim());
+                if (m24) return Number(m24[1]) * 60 + Number(m24[2]);
+                const m12 = /^(\d{1,2}):(\d{2})\s*(AM|PM)$/i.exec(t.trim());
+                if (m12) {
+                  let h = Number(m12[1]) % 12;
+                  if (m12[3].toUpperCase() === 'PM') h += 12;
+                  return h * 60 + Number(m12[2]);
+                }
+                return 9999;
+              };
+              const daySchedules = allSchedules
+                .filter((s) => (s.day || 'Mon') === classScheduleDay)
+                .sort((a, b) => toMinutes(a.time) - toMinutes(b.time));
+              const activeDayFull = SCHED_DAYS.find((d) => d.key === classScheduleDay)?.full ?? classScheduleDay;
+
+              return (
+                <div className="space-y-3 rounded-3xl border border-gemini-border bg-gemini-surfaceAlt p-4 sm:p-5">
+                  <div className="flex flex-wrap items-center justify-between gap-3">
+                    <div>
+                      <h2 className="text-base font-semibold text-gemini-text">
+                        {roomName} — Weekly Schedule
+                      </h2>
+                      <p className="text-xs text-gemini-muted">
+                        Daily classroom routine for {childFullName}&apos;s class.
+                      </p>
+                    </div>
+                    <div className="flex flex-wrap gap-1 rounded-full border border-gemini-border bg-gemini-surface p-1">
+                      {SCHED_DAYS.map((d) => {
+                        const count = allSchedules.filter((s) => (s.day || 'Mon') === d.key).length;
+                        return (
+                          <button
+                            key={d.key}
+                            type="button"
+                            title={d.full}
+                            onClick={() => setClassScheduleDay(d.key)}
+                            className={`inline-flex items-center gap-1 rounded-full px-3 py-1 text-xs font-medium transition ${
+                              classScheduleDay === d.key
+                                ? 'bg-gemini-pill text-gemini-pillText shadow-sm'
+                                : 'text-gemini-muted hover:text-gemini-text'
+                            }`}
+                          >
+                            <span>{d.key}</span>
+                            {count > 0 && <span className="font-mono text-[10px] opacity-80">{count}</span>}
+                          </button>
+                        );
+                      })}
+                    </div>
+                  </div>
+
+                  {classScheduleQuery.isLoading ? (
+                    <div className="py-4 text-xs text-gemini-muted">Loading class schedule...</div>
+                  ) : daySchedules.length === 0 ? (
+                    <div className="rounded-2xl border border-gemini-border bg-gemini-elevated p-4 text-center text-xs text-gemini-muted">
+                      No activities scheduled for {roomName} on {activeDayFull}.
+                    </div>
+                  ) : (
+                    <div className="space-y-2">
+                      {daySchedules.map((slot) => (
+                        <div
+                          key={slot.id}
+                          className="flex flex-wrap items-center justify-between gap-2 rounded-2xl border border-gemini-border bg-gemini-elevated px-4 py-3 shadow-[var(--card-shadow)]"
+                        >
+                          <div className="flex flex-wrap items-center gap-3">
+                            <span className="inline-flex items-center gap-1 rounded-full bg-gemini-surface px-3 py-1 font-mono text-xs font-medium text-gemini-primary">
+                              <Icon name="schedule" size={14} />
+                              {formatTimeLabel(slot.time)}
+                              {slot.end_time ? ` – ${formatTimeLabel(slot.end_time)}` : ''}
+                            </span>
+                            <span className="text-sm font-semibold text-gemini-text">{slot.block}</span>
+                          </div>
+                        </div>
+                      ))}
+                    </div>
+                  )}
+                </div>
+              );
+            })()}
 
             <div className="grid gap-3 md:grid-cols-2">
               {WEEK_DAYS.map((day) => {

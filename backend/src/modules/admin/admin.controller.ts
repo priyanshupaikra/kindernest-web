@@ -48,6 +48,19 @@ const UpdateStudentSchema = z.object({
   admin_notes: z.string().max(1000).optional(),
 });
 
+const ScheduleDayEnum = z.enum(['Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat']);
+
+const CreateScheduleSchema = z.object({
+  day: ScheduleDayEnum,
+  time: z.string().min(1).max(32),
+  end_time: z.string().max(32).optional(),
+  block: z.string().min(1).max(200),
+  room_id: z.string().uuid().optional().nullable(),
+  room: z.string().min(1).max(120),
+});
+
+const UpdateScheduleSchema = CreateScheduleSchema.partial();
+
 const LinkParentSchema = z.object({
   email: z.string().email(),
   phone: z.string().min(6).optional(),
@@ -82,11 +95,6 @@ export class AdminController {
   @Get('activities/summary')
   getActivitiesSummary(@Tenant() ctx: TenantContext, @Query('date') date?: string) {
     return this.adminService.getActivitiesSummary(ctx, date);
-  }
-
-  @Get('learning')
-  getLearningOverview(@Tenant() ctx: TenantContext) {
-    return this.adminService.getLearningOverview(ctx);
   }
 
   @Get('students/birthdays')
@@ -247,6 +255,40 @@ export class AdminController {
   @HttpCode(HttpStatus.OK)
   deleteCalendarEvent(@Tenant() ctx: TenantContext, @Param('id') id: string) {
     return this.adminService.deleteCalendarEvent(ctx, id);
+  }
+
+  @Get('schedules')
+  getSchedules(
+    @Tenant() ctx: TenantContext,
+    @Query('roomId') roomId?: string,
+    @Query('day') day?: string,
+  ) {
+    return this.adminService.getSchedules(ctx, { roomId, day });
+  }
+
+  @Post('schedules')
+  createSchedule(
+    @Tenant() ctx: TenantContext,
+    @Body(new ZodValidationPipe(CreateScheduleSchema))
+    body: ReturnType<typeof CreateScheduleSchema.parse>,
+  ) {
+    return this.adminService.createSchedule(ctx, body);
+  }
+
+  @Patch('schedules/:id')
+  updateSchedule(
+    @Tenant() ctx: TenantContext,
+    @Param('id') id: string,
+    @Body(new ZodValidationPipe(UpdateScheduleSchema))
+    body: ReturnType<typeof UpdateScheduleSchema.parse>,
+  ) {
+    return this.adminService.updateSchedule(ctx, id, body);
+  }
+
+  @Delete('schedules/:id')
+  @HttpCode(HttpStatus.OK)
+  deleteSchedule(@Tenant() ctx: TenantContext, @Param('id') id: string) {
+    return this.adminService.deleteSchedule(ctx, id);
   }
 
   @Get('settings')

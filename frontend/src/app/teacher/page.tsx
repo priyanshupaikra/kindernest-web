@@ -600,6 +600,7 @@ export default function TeacherPortalPage() {
     <NotebookShell
       portalName="Teacher"
       roleBadge="Teacher"
+      playfulFont
       searchPlaceholder="Find a child..."
       searchValue={search}
       onSearchChange={setSearch}
@@ -778,9 +779,9 @@ export default function TeacherPortalPage() {
 
       {teacherView === 'home' ? (
         <div className="space-y-5">
-          <div className="hero-banner-gradient flex flex-col justify-between gap-4 rounded-3xl border border-gemini-border/60 p-6 sm:flex-row sm:items-center">
+          <div className="hero-banner-gradient flex flex-col justify-between gap-4 rounded-3xl border border-gemini-border p-6 sm:flex-row sm:items-center">
             <div>
-              <h1 className="text-2xl font-bold tracking-tight text-slate-800 dark:text-white">
+              <h1 className="text-2xl font-bold tracking-tight text-gemini-text">
                 Good Morning, Teacher ☀️
               </h1>
             </div>
@@ -885,12 +886,12 @@ export default function TeacherPortalPage() {
         </div>
       ) : teacherView === 'classes' ? (
         <div className="space-y-5">
-          <div className="hero-banner-gradient flex flex-wrap items-center justify-between gap-4 rounded-3xl border border-gemini-border/60 p-6">
+          <div className="hero-banner-gradient flex flex-wrap items-center justify-between gap-4 rounded-3xl border border-gemini-border p-6">
             <div>
-              <h1 className="text-2xl font-bold tracking-tight text-slate-800 dark:text-white">
+              <h1 className="text-2xl font-bold tracking-tight text-gemini-text">
                 Classes &amp; Student Directory
               </h1>
-              <p className="mt-1 text-xs text-slate-600 dark:text-slate-300">
+              <p className="mt-1 text-xs text-gemini-muted">
                 Select a class to view class details, student roster, and call parents directly.
               </p>
             </div>

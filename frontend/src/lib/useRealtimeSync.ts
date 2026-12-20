@@ -12,6 +12,7 @@ export interface RealtimeWireEvent {
     | 'status.changed'
     | 'allergy.updated'
     | 'chat.message'
+    | 'chat.read'
     | 'invoice.updated';
   branch_id?: string | null;
   payload?: Record<string, unknown>;
@@ -63,7 +64,7 @@ export function useRealtimeSync(enabled = true) {
           const evt = JSON.parse(String(msg.data)) as RealtimeWireEvent;
           if (!evt?.type || evt.type === 'connected') return;
 
-          if (evt.type === 'chat.message') {
+          if (evt.type === 'chat.message' || evt.type === 'chat.read') {
             void queryClient.invalidateQueries({ queryKey: ['staff-chat-threads'] });
             void queryClient.invalidateQueries({ queryKey: ['staff-chat-messages'] });
             void queryClient.invalidateQueries({ queryKey: ['family-threads'] });
@@ -93,7 +94,7 @@ export function useRealtimeSync(enabled = true) {
       ws.onclose = () => {
         ws = null;
         if (closedByUnmount) return;
-        const delay = Math.min(15000, 2000 * Math.pow(2, attempt));
+        const delay = Math.min(15000, 500 * Math.pow(2, attempt));
         attempt += 1;
         reconnectTimer = setTimeout(connect, delay);
       };

@@ -937,356 +937,455 @@ export default function SuperAdminPage() {
                 ))}
               </div>
 
-              {schoolDataQuery.isLoading && schoolDetailTab !== 'rooms' && (
-                <div className="animate-pulse space-y-2">
-                  {[1, 2, 3, 4].map((i) => (
-                    <div
-                      key={i}
-                      className="flex items-center justify-between rounded-2xl border border-gemini-border bg-gemini-surfaceAlt px-4 py-3.5"
-                    >
-                      <div className="space-y-2">
-                        <div className="h-4 w-40 rounded-full bg-gemini-surface" />
-                        <div className="h-3 w-28 rounded-full bg-gemini-surface" />
-                      </div>
-                      <div className="h-6 w-16 rounded-full bg-gemini-surface" />
-                    </div>
-                  ))}
-                </div>
-              )}
-
-              {schoolDetailTab === 'rooms' && (() => {
-                const q = search.trim().toLowerCase();
-                const allRooms = activeSchool.branches
-                  .flatMap((b) => b.rooms)
-                  .filter(
-                    (r) =>
-                      !q ||
-                      r.name.toLowerCase().includes(q) ||
-                      (r.class_code ?? '').toLowerCase().includes(q),
-                  );
-                const activeRoom = selectedSuperRoomId
-                  ? activeSchool.branches.flatMap((b) => b.rooms).find((r) => r.id === selectedSuperRoomId) ?? null
-                  : null;
-
-                if (activeRoom) {
-                  const roomStudents = (sData?.students ?? []).filter(
-                    (st) =>
-                      st.room === activeRoom.name &&
-                      (!q ||
-                        st.name.toLowerCase().includes(q) ||
-                        (st.student_code ?? '').toLowerCase().includes(q)),
-                  );
-                  return (
-                    <div className="space-y-4">
-                      <div className="flex flex-wrap items-center justify-between gap-3">
-                        <div className="flex items-center gap-3">
-                          <button
-                            type="button"
-                            onClick={() => setSelectedSuperRoomId(null)}
-                            aria-label="Back to Classes"
-                            title="Back to Classes"
-                            className="flex h-9 w-9 shrink-0 items-center justify-center rounded-full border border-gemini-border bg-gemini-surface hover:bg-gemini-hover"
-                          >
-                            <Icon name="arrow_back" size={18} />
-                          </button>
-                          <div>
-                            <div className="flex items-center gap-2">
-                              <h2 className="text-lg font-medium">{activeRoom.name}</h2>
-                              {activeRoom.class_code && (
-                                <button
-                                  type="button"
-                                  onClick={() => copyClassCode(activeRoom.class_code!)}
-                                  title="Click to copy class code"
-                                  className="inline-flex items-center gap-1 rounded-full bg-gemini-surface px-2.5 py-0.5 font-mono text-xs text-gemini-primary transition hover:bg-gemini-hover"
-                                >
-                                  <span>{copiedCode === activeRoom.class_code ? 'Copied!' : activeRoom.class_code}</span>
-                                  <Icon name={copiedCode === activeRoom.class_code ? 'check' : 'content_copy'} size={12} />
-                                </button>
-                              )}
-                            </div>
-                            <p className="text-xs text-gemini-muted">
-                              Age {activeRoom.age_band} · Capacity {activeRoom.capacity} · {roomStudents.length} students
-                            </p>
-                          </div>
+              {schoolDataQuery.isLoading && schoolDetailTab !== 'rooms' ? (
+                schoolDetailTab === 'staff' ? (
+                  <div className="grid animate-pulse gap-3 sm:grid-cols-2">
+                    {[1, 2, 3, 4].map((i) => (
+                      <div
+                        key={i}
+                        className="flex items-center gap-3.5 rounded-3xl border border-gemini-border bg-gemini-elevated p-4 shadow-[var(--card-shadow)]"
+                      >
+                        <div className="h-11 w-11 shrink-0 rounded-2xl bg-gemini-surface" />
+                        <div className="min-w-0 flex-1 space-y-2">
+                          <div className="h-4 w-36 rounded-full bg-gemini-surface" />
+                          <div className="h-3 w-48 rounded-full bg-gemini-surface" />
+                          <div className="h-5 w-28 rounded-full bg-gemini-surface" />
                         </div>
                       </div>
+                    ))}
+                  </div>
+                ) : (
+                  <div className="animate-pulse overflow-hidden rounded-3xl border border-gemini-border bg-gemini-elevated shadow-[var(--card-shadow)]">
+                    <div className="grid grid-cols-4 gap-4 border-b border-gemini-border bg-gemini-surface px-4 py-3">
+                      <div className="h-3 w-16 rounded-full bg-gemini-border/70" />
+                      <div className="h-3 w-14 rounded-full bg-gemini-border/70" />
+                      <div className="h-3 w-20 rounded-full bg-gemini-border/70" />
+                      <div className="h-3 w-14 rounded-full bg-gemini-border/70" />
+                    </div>
+                    <div className="divide-y divide-gemini-border">
+                      {[1, 2, 3, 4, 5, 6].map((i) => (
+                        <div key={i} className="grid grid-cols-4 items-center gap-4 px-4 py-3.5">
+                          <div className="flex items-center gap-2.5">
+                            <div className="h-8 w-8 shrink-0 rounded-full bg-gemini-surface" />
+                            <div className="h-3.5 w-28 rounded-full bg-gemini-surface" />
+                          </div>
+                          <div className="h-5 w-20 rounded-full bg-gemini-surface" />
+                          <div className="h-3.5 w-24 rounded-full bg-gemini-surface" />
+                          <div className="h-5 w-10 rounded-full bg-gemini-surface" />
+                        </div>
+                      ))}
+                    </div>
+                  </div>
+                )
+              ) : (
+                <>
+                  {schoolDetailTab === 'rooms' && (() => {
+                    const q = search.trim().toLowerCase();
+                    const allRooms = activeSchool.branches
+                      .flatMap((b) => b.rooms)
+                      .filter(
+                        (r) =>
+                          !q ||
+                          r.name.toLowerCase().includes(q) ||
+                          (r.class_code ?? '').toLowerCase().includes(q),
+                      );
+                    const activeRoom = selectedSuperRoomId
+                      ? activeSchool.branches.flatMap((b) => b.rooms).find((r) => r.id === selectedSuperRoomId) ?? null
+                      : null;
 
-                      <div className="overflow-hidden rounded-3xl border border-gemini-border bg-gemini-surfaceAlt">
-                        <table className="w-full text-left text-sm">
+                    if (activeRoom) {
+                      const roomStudents = (sData?.students ?? []).filter(
+                        (st) =>
+                          st.room === activeRoom.name &&
+                          (!q ||
+                            st.name.toLowerCase().includes(q) ||
+                            (st.student_code ?? '').toLowerCase().includes(q)),
+                      );
+                      return (
+                        <div className="space-y-4">
+                          <div className="flex flex-wrap items-center justify-between gap-3">
+                            <div className="flex items-center gap-3">
+                              <button
+                                type="button"
+                                onClick={() => setSelectedSuperRoomId(null)}
+                                aria-label="Back to Classes"
+                                title="Back to Classes"
+                                className="flex h-9 w-9 shrink-0 items-center justify-center rounded-full border border-gemini-border bg-gemini-surface hover:bg-gemini-hover"
+                              >
+                                <Icon name="arrow_back" size={18} />
+                              </button>
+                              <div>
+                                <div className="flex items-center gap-2">
+                                  <h2 className="text-lg font-semibold text-gemini-text">{activeRoom.name}</h2>
+                                  {activeRoom.class_code && (
+                                    <button
+                                      type="button"
+                                      onClick={() => copyClassCode(activeRoom.class_code!)}
+                                      title="Click to copy class code"
+                                      className="inline-flex items-center gap-1 rounded-full bg-gemini-surface px-2.5 py-0.5 font-mono text-xs text-gemini-primary transition hover:bg-gemini-hover"
+                                    >
+                                      <span>{copiedCode === activeRoom.class_code ? 'Copied!' : activeRoom.class_code}</span>
+                                      <Icon name={copiedCode === activeRoom.class_code ? 'check' : 'content_copy'} size={12} />
+                                    </button>
+                                  )}
+                                </div>
+                                <p className="text-xs text-gemini-muted">
+                                  Age {activeRoom.age_band} · Capacity {activeRoom.capacity} · {roomStudents.length} students
+                                </p>
+                              </div>
+                            </div>
+                          </div>
+
+                          <div className="overflow-x-auto rounded-3xl border border-gemini-border bg-gemini-elevated shadow-[var(--card-shadow)]">
+                            <table className="w-full min-w-[540px] text-left text-sm">
+                              <thead className="border-b border-gemini-border bg-gemini-surface text-xs text-gemini-muted">
+                                <tr>
+                                  <th className="px-4 py-3 font-semibold">Name</th>
+                                  <th className="px-4 py-3 font-semibold">Code</th>
+                                  <th className="px-4 py-3 font-semibold">Parents</th>
+                                  <th className="px-4 py-3 font-semibold">Status</th>
+                                </tr>
+                              </thead>
+                              <tbody className="divide-y divide-gemini-border">
+                                {roomStudents.map((st) => (
+                                  <tr key={st.id} className="transition hover:bg-gemini-hover/40">
+                                    <td className="px-4 py-3 font-medium text-gemini-text">{st.name}</td>
+                                    <td className="px-4 py-3">
+                                      <span className="inline-flex rounded-full bg-gemini-surface px-2.5 py-0.5 font-mono text-xs font-medium text-gemini-primary">
+                                        {st.student_code ?? '—'}
+                                      </span>
+                                    </td>
+                                    <td className="px-4 py-3">
+                                      <span className="inline-flex items-center gap-1 rounded-full bg-gemini-surface px-2.5 py-0.5 font-mono text-xs text-gemini-text">
+                                        {st.parent_count}
+                                      </span>
+                                    </td>
+                                    <td className="px-4 py-3 text-xs text-gemini-muted">{st.status}</td>
+                                  </tr>
+                                ))}
+                                {roomStudents.length === 0 && (
+                                  <tr>
+                                    <td colSpan={4} className="px-4 py-8 text-center text-xs text-gemini-muted">
+                                      No students assigned to {activeRoom.name} yet.
+                                    </td>
+                                  </tr>
+                                )}
+                              </tbody>
+                            </table>
+                          </div>
+                        </div>
+                      );
+                    }
+
+                    return (
+                      <div className="grid gap-3 sm:grid-cols-2">
+                        {allRooms.map((r) => {
+                          const roomCount = (sData?.students ?? []).filter((st) => st.room === r.name).length;
+                          return (
+                            <div
+                              key={r.id}
+                              onClick={() => setSelectedSuperRoomId(r.id)}
+                              className="cursor-pointer rounded-3xl border border-gemini-border bg-gemini-elevated p-4 shadow-[var(--card-shadow)] transition hover:border-gemini-primary hover:bg-gemini-surfaceAlt"
+                            >
+                              <div className="flex items-center justify-between gap-2">
+                                <div className="flex items-center gap-2.5">
+                                  <div className="flex h-10 w-10 shrink-0 items-center justify-center rounded-2xl bg-gemini-surface text-gemini-primary">
+                                    <Icon name="meeting_room" size={20} />
+                                  </div>
+                                  <div>
+                                    <span className="font-semibold text-gemini-text">{r.name}</span>
+                                    <div className="text-xs text-gemini-muted">
+                                      Age {r.age_band} · Capacity {r.capacity}
+                                    </div>
+                                  </div>
+                                </div>
+                                {r.class_code && (
+                                  <button
+                                    type="button"
+                                    onClick={(e) => copyClassCode(r.class_code!, e)}
+                                    title="Click to copy class code"
+                                    className="inline-flex items-center gap-1 rounded-full bg-gemini-surface px-2.5 py-1 font-mono text-xs text-gemini-primary transition hover:bg-gemini-hover"
+                                  >
+                                    <span>{copiedCode === r.class_code ? 'Copied!' : r.class_code}</span>
+                                    <Icon name={copiedCode === r.class_code ? 'check' : 'content_copy'} size={12} />
+                                  </button>
+                                )}
+                              </div>
+                              <div className="mt-3 flex items-center justify-between border-t border-gemini-border/60 pt-2.5 text-xs text-gemini-muted">
+                                <span className="inline-flex items-center gap-1 font-medium text-gemini-text">
+                                  <Icon name="child_care" size={14} className="text-gemini-primary" />
+                                  {roomCount} students
+                                </span>
+                                <span className="inline-flex items-center gap-0.5 text-gemini-primary">
+                                  View roster
+                                  <Icon name="chevron_right" size={16} />
+                                </span>
+                              </div>
+                            </div>
+                          );
+                        })}
+                        {allRooms.length === 0 && (
+                          <div className="rounded-3xl border border-gemini-border bg-gemini-elevated p-6 text-xs text-gemini-muted sm:col-span-2">
+                            No classes created for {activeSchool.name} yet.
+                          </div>
+                        )}
+                      </div>
+                    );
+                  })()}
+
+                  {schoolDetailTab === 'students' && (() => {
+                    const q = search.trim().toLowerCase();
+                    const filteredStudents = (sData?.students ?? []).filter(
+                      (st) =>
+                        !q ||
+                        st.name.toLowerCase().includes(q) ||
+                        (st.student_code ?? '').toLowerCase().includes(q) ||
+                        st.room.toLowerCase().includes(q),
+                    );
+                    return (
+                      <div className="overflow-x-auto rounded-3xl border border-gemini-border bg-gemini-elevated shadow-[var(--card-shadow)]">
+                        <table className="w-full min-w-[540px] text-left text-sm">
                           <thead className="border-b border-gemini-border bg-gemini-surface text-xs text-gemini-muted">
                             <tr>
-                              <th className="px-4 py-3 font-medium">Name</th>
-                              <th className="px-4 py-3 font-medium">Code</th>
-                              <th className="px-4 py-3 font-medium">Parents</th>
-                              <th className="px-4 py-3 font-medium">Status</th>
+                              <th className="px-4 py-3 font-semibold">Name</th>
+                              <th className="px-4 py-3 font-semibold">Code</th>
+                              <th className="px-4 py-3 font-semibold">Class</th>
+                              <th className="px-4 py-3 font-semibold">Parents</th>
                             </tr>
                           </thead>
                           <tbody className="divide-y divide-gemini-border">
-                            {roomStudents.map((st) => (
-                              <tr key={st.id}>
-                                <td className="px-4 py-3 font-medium">{st.name}</td>
-                                <td className="px-4 py-3 font-mono text-xs text-gemini-primary">
-                                  {st.student_code ?? '—'}
-                                </td>
-                                <td className="px-4 py-3 font-mono text-xs">{st.parent_count}</td>
-                                <td className="px-4 py-3 text-xs">{st.status}</td>
-                              </tr>
-                            ))}
-                            {roomStudents.length === 0 && (
+                            {filteredStudents.map((st) => {
+                              const initials = st.name
+                                .split(/\s+/)
+                                .filter(Boolean)
+                                .slice(0, 2)
+                                .map((w) => w[0]?.toUpperCase() ?? '')
+                                .join('');
+                              return (
+                                <tr key={st.id} className="transition hover:bg-gemini-hover/40">
+                                  <td className="px-4 py-3">
+                                    <div className="flex items-center gap-2.5">
+                                      <span className="flex h-8 w-8 shrink-0 items-center justify-center rounded-full bg-gemini-surface text-xs font-semibold text-gemini-primary">
+                                        {initials || 'ST'}
+                                      </span>
+                                      <span className="font-medium text-gemini-text">{st.name}</span>
+                                    </div>
+                                  </td>
+                                  <td className="px-4 py-3">
+                                    <span className="inline-flex rounded-full bg-gemini-surface px-2.5 py-0.5 font-mono text-xs font-medium text-gemini-primary">
+                                      {st.student_code ?? '—'}
+                                    </span>
+                                  </td>
+                                  <td className="px-4 py-3 text-xs font-medium text-gemini-text">{st.room}</td>
+                                  <td className="px-4 py-3">
+                                    <span className="inline-flex items-center gap-1 rounded-full bg-gemini-surface px-2.5 py-0.5 font-mono text-xs text-gemini-text">
+                                      <Icon name="family_restroom" size={13} className="text-gemini-muted" />
+                                      {st.parent_count}
+                                    </span>
+                                  </td>
+                                </tr>
+                              );
+                            })}
+                            {filteredStudents.length === 0 && (
                               <tr>
-                                <td colSpan={4} className="px-4 py-6 text-center text-xs text-gemini-muted">
-                                  No students assigned to {activeRoom.name} yet.
+                                <td colSpan={4} className="px-4 py-8 text-center text-xs text-gemini-muted">
+                                  {q
+                                    ? `No students matching "${search}" in ${activeSchool.name}.`
+                                    : `No students enrolled in ${activeSchool.name} yet.`}
                                 </td>
                               </tr>
                             )}
                           </tbody>
                         </table>
                       </div>
-                    </div>
-                  );
-                }
-
-                return (
-                  <div className="grid gap-3 sm:grid-cols-2">
-                    {allRooms.map((r) => {
-                      const roomCount = (sData?.students ?? []).filter((st) => st.room === r.name).length;
-                      return (
-                        <div
-                          key={r.id}
-                          onClick={() => setSelectedSuperRoomId(r.id)}
-                          className="cursor-pointer rounded-3xl border border-gemini-border bg-gemini-surfaceAlt p-4 transition hover:border-gemini-primary"
-                        >
-                          <div className="flex items-center justify-between">
-                            <span className="font-medium">{r.name}</span>
-                            {r.class_code && (
-                              <button
-                                type="button"
-                                onClick={(e) => copyClassCode(r.class_code!, e)}
-                                title="Click to copy class code"
-                                className="inline-flex items-center gap-1 rounded-full bg-gemini-surface px-2.5 py-0.5 font-mono text-xs text-gemini-primary transition hover:bg-gemini-hover"
-                              >
-                                <span>{copiedCode === r.class_code ? 'Copied!' : r.class_code}</span>
-                                <Icon name={copiedCode === r.class_code ? 'check' : 'content_copy'} size={12} />
-                              </button>
-                            )}
-                          </div>
-                          <div className="mt-1 flex items-center justify-between text-xs text-gemini-muted">
-                            <span>
-                              Age {r.age_band} · Capacity {r.capacity} · {roomCount} students
-                            </span>
-                            <Icon name="chevron_right" size={16} />
-                          </div>
-                        </div>
-                      );
-                    })}
-                    {allRooms.length === 0 && (
-                      <div className="rounded-3xl border border-gemini-border bg-gemini-surfaceAlt p-6 text-xs text-gemini-muted">
-                        No classes created for {activeSchool.name} yet.
-                      </div>
-                    )}
-                  </div>
-                );
-              })()}
-
-              {schoolDetailTab === 'students' && (() => {
-                const q = search.trim().toLowerCase();
-                const filteredStudents = (sData?.students ?? []).filter(
-                  (st) =>
-                    !q ||
-                    st.name.toLowerCase().includes(q) ||
-                    (st.student_code ?? '').toLowerCase().includes(q) ||
-                    st.room.toLowerCase().includes(q),
-                );
-                return (
-                <div className="overflow-hidden rounded-3xl border border-gemini-border bg-gemini-surfaceAlt">
-                  <table className="w-full text-left text-sm">
-                    <thead className="border-b border-gemini-border bg-gemini-surface text-xs text-gemini-muted">
-                      <tr>
-                        <th className="px-4 py-3 font-medium">Name</th>
-                        <th className="px-4 py-3 font-medium">Code</th>
-                        <th className="px-4 py-3 font-medium">Class</th>
-                        <th className="px-4 py-3 font-medium">Parents</th>
-                      </tr>
-                    </thead>
-                    <tbody className="divide-y divide-gemini-border">
-                      {filteredStudents.map((st) => (
-                        <tr key={st.id}>
-                          <td className="px-4 py-3 font-medium">{st.name}</td>
-                          <td className="px-4 py-3 font-mono text-xs text-gemini-primary">{st.student_code ?? '—'}</td>
-                          <td className="px-4 py-3 text-xs">{st.room}</td>
-                          <td className="px-4 py-3 font-mono text-xs">{st.parent_count}</td>
-                        </tr>
-                      ))}
-                      {filteredStudents.length === 0 && (
-                        <tr>
-                          <td colSpan={4} className="px-4 py-6 text-center text-xs text-gemini-muted">
-                            {q
-                              ? `No students matching "${search}" in ${activeSchool.name}.`
-                              : `No students enrolled in ${activeSchool.name} yet.`}
-                          </td>
-                        </tr>
-                      )}
-                    </tbody>
-                  </table>
-                </div>
-                );
-              })()}
-
-              {schoolDetailTab === 'parents' && (() => {
-                const q = search.trim().toLowerCase();
-                const formatRel = (rel: string) =>
-                  rel ? rel.charAt(0).toUpperCase() + rel.slice(1).toLowerCase() : 'Parent';
-                const relRank = (rel: string) =>
-                  rel.toUpperCase() === 'FATHER' ? 0 : rel.toUpperCase() === 'MOTHER' ? 1 : 2;
-                const roomByStudentKey = new Map(
-                  (sData?.students ?? []).map((st) => [
-                    `${st.student_code ?? ''}::${st.name}`,
-                    st.room,
-                  ]),
-                );
-
-                type ParentItem = NonNullable<typeof sData>['parents'][number];
-                const groupedMap = new Map<
-                  string,
-                  {
-                    key: string;
-                    student: string;
-                    student_code: string | null;
-                    room: string | null;
-                    parents: ParentItem[];
-                  }
-                >();
-
-                for (const p of sData?.parents ?? []) {
-                  const key = `${p.student_code ?? ''}::${p.student}`;
-                  const existing = groupedMap.get(key);
-                  if (existing) {
-                    existing.parents.push(p);
-                  } else {
-                    groupedMap.set(key, {
-                      key,
-                      student: p.student,
-                      student_code: p.student_code,
-                      room: roomByStudentKey.get(key) ?? null,
-                      parents: [p],
-                    });
-                  }
-                }
-
-                const groupedParents = Array.from(groupedMap.values())
-                  .map((g) => ({
-                    ...g,
-                    parents: [...g.parents].sort(
-                      (a, b) => relRank(a.relation) - relRank(b.relation),
-                    ),
-                  }))
-                  .filter((row) => {
-                    if (!q) return true;
-                    return (
-                      row.student.toLowerCase().includes(q) ||
-                      (row.student_code ?? '').toLowerCase().includes(q) ||
-                      row.parents.some(
-                        (p) =>
-                          p.name.toLowerCase().includes(q) ||
-                          (p.email ?? '').toLowerCase().includes(q) ||
-                          (p.phone ?? '').toLowerCase().includes(q) ||
-                          p.relation.toLowerCase().includes(q),
-                      )
                     );
-                  });
+                  })()}
 
-                return (
-                <div className="overflow-hidden rounded-3xl border border-gemini-border bg-gemini-surfaceAlt">
-                  <table className="w-full text-left text-sm">
-                    <thead className="border-b border-gemini-border bg-gemini-surface text-xs text-gemini-muted">
-                      <tr>
-                        <th className="px-4 py-3 font-medium">Parent</th>
-                        <th className="px-4 py-3 font-medium">Student</th>
-                        <th className="px-4 py-3 font-medium">Contact</th>
-                      </tr>
-                    </thead>
-                    <tbody className="divide-y divide-gemini-border">
-                      {groupedParents.map((row) => (
-                        <tr key={row.key} className="transition hover:bg-gemini-hover/60">
-                          <td className="px-4 py-3.5 whitespace-nowrap">
-                            <div className="space-y-1.5">
-                              {row.parents.map((p) => (
-                                <div key={p.id}>
-                                  <div className="font-medium">{p.name}</div>
-                                  <div className="text-xs text-gemini-muted">
-                                    {formatRel(p.relation)}
+                  {schoolDetailTab === 'parents' && (() => {
+                    const q = search.trim().toLowerCase();
+                    const formatRel = (rel: string) =>
+                      rel ? rel.charAt(0).toUpperCase() + rel.slice(1).toLowerCase() : 'Parent';
+                    const relRank = (rel: string) =>
+                      rel.toUpperCase() === 'FATHER' ? 0 : rel.toUpperCase() === 'MOTHER' ? 1 : 2;
+                    const roomByStudentKey = new Map(
+                      (sData?.students ?? []).map((st) => [
+                        `${st.student_code ?? ''}::${st.name}`,
+                        st.room,
+                      ]),
+                    );
+
+                    type ParentItem = NonNullable<typeof sData>['parents'][number];
+                    const groupedMap = new Map<
+                      string,
+                      {
+                        key: string;
+                        student: string;
+                        student_code: string | null;
+                        room: string | null;
+                        parents: ParentItem[];
+                      }
+                    >();
+
+                    for (const p of sData?.parents ?? []) {
+                      const key = `${p.student_code ?? ''}::${p.student}`;
+                      const existing = groupedMap.get(key);
+                      if (existing) {
+                        existing.parents.push(p);
+                      } else {
+                        groupedMap.set(key, {
+                          key,
+                          student: p.student,
+                          student_code: p.student_code,
+                          room: roomByStudentKey.get(key) ?? null,
+                          parents: [p],
+                        });
+                      }
+                    }
+
+                    const groupedParents = Array.from(groupedMap.values())
+                      .map((g) => ({
+                        ...g,
+                        parents: [...g.parents].sort(
+                          (a, b) => relRank(a.relation) - relRank(b.relation),
+                        ),
+                      }))
+                      .filter((row) => {
+                        if (!q) return true;
+                        return (
+                          row.student.toLowerCase().includes(q) ||
+                          (row.student_code ?? '').toLowerCase().includes(q) ||
+                          row.parents.some(
+                            (p) =>
+                              p.name.toLowerCase().includes(q) ||
+                              (p.email ?? '').toLowerCase().includes(q) ||
+                              (p.phone ?? '').toLowerCase().includes(q) ||
+                              p.relation.toLowerCase().includes(q),
+                          )
+                        );
+                      });
+
+                    return (
+                      <div className="overflow-x-auto rounded-3xl border border-gemini-border bg-gemini-elevated shadow-[var(--card-shadow)]">
+                        <table className="w-full min-w-[540px] text-left text-sm">
+                          <thead className="border-b border-gemini-border bg-gemini-surface text-xs text-gemini-muted">
+                            <tr>
+                              <th className="px-4 py-3 font-semibold">Parent</th>
+                              <th className="px-4 py-3 font-semibold">Student</th>
+                              <th className="px-4 py-3 font-semibold">Contact</th>
+                            </tr>
+                          </thead>
+                          <tbody className="divide-y divide-gemini-border">
+                            {groupedParents.map((row) => (
+                              <tr key={row.key} className="transition hover:bg-gemini-hover/40">
+                                <td className="px-4 py-3.5 whitespace-nowrap">
+                                  <div className="space-y-1.5">
+                                    {row.parents.map((p) => (
+                                      <div key={p.id}>
+                                        <div className="font-medium text-gemini-text">{p.name}</div>
+                                        <div className="text-xs text-gemini-muted">
+                                          {formatRel(p.relation)}
+                                        </div>
+                                      </div>
+                                    ))}
                                   </div>
-                                </div>
-                              ))}
-                            </div>
-                          </td>
-                          <td className="px-4 py-3.5 text-xs whitespace-nowrap">
-                            <div className="font-medium">{row.student}</div>
-                            {(row.student_code || row.room) && (
-                              <div className="text-gemini-muted">
-                                {[row.student_code, row.room].filter(Boolean).join(' · ')}
-                              </div>
+                                </td>
+                                <td className="px-4 py-3.5 text-xs whitespace-nowrap">
+                                  <div className="font-medium text-gemini-text">{row.student}</div>
+                                  {(row.student_code || row.room) && (
+                                    <div className="mt-0.5 text-gemini-muted">
+                                      {[row.student_code, row.room].filter(Boolean).join(' · ')}
+                                    </div>
+                                  )}
+                                </td>
+                                <td className="px-4 py-3.5 text-xs text-gemini-muted">
+                                  <div className="space-y-1.5">
+                                    {row.parents.map((p) => (
+                                      <div key={p.id}>
+                                        <div>
+                                          {row.parents.length > 1 ? `${formatRel(p.relation)}: ` : ''}
+                                          {p.email ?? 'No email'}
+                                        </div>
+                                        {p.phone && <div className="font-mono">{p.phone}</div>}
+                                      </div>
+                                    ))}
+                                  </div>
+                                </td>
+                              </tr>
+                            ))}
+                            {groupedParents.length === 0 && (
+                              <tr>
+                                <td colSpan={3} className="px-4 py-8 text-center text-xs text-gemini-muted">
+                                  {q
+                                    ? `No parents matching "${search}" in ${activeSchool.name}.`
+                                    : `No parents linked in ${activeSchool.name} yet.`}
+                                </td>
+                              </tr>
                             )}
-                          </td>
-                          <td className="px-4 py-3.5 text-xs text-gemini-muted">
-                            <div className="space-y-1.5">
-                              {row.parents.map((p) => (
-                                <div key={p.id}>
-                                  <div>
-                                    {row.parents.length > 1 ? `${formatRel(p.relation)}: ` : ''}
-                                    {p.email ?? 'No email'}
-                                  </div>
-                                  {p.phone && <div className="font-mono">{p.phone}</div>}
-                                </div>
-                              ))}
-                            </div>
-                          </td>
-                        </tr>
-                      ))}
-                      {groupedParents.length === 0 && (
-                        <tr>
-                          <td colSpan={3} className="px-4 py-6 text-center text-xs text-gemini-muted">
-                            {q
-                              ? `No parents matching "${search}" in ${activeSchool.name}.`
-                              : `No parents linked in ${activeSchool.name} yet.`}
-                          </td>
-                        </tr>
-                      )}
-                    </tbody>
-                  </table>
-                </div>
-                );
-              })()}
-
-              {schoolDetailTab === 'staff' && (() => {
-                const q = search.trim().toLowerCase();
-                const filteredStaff = (sData?.staff ?? []).filter(
-                  (st) =>
-                    !q ||
-                    st.name.toLowerCase().includes(q) ||
-                    (st.email ?? '').toLowerCase().includes(q),
-                );
-                return (
-                <div className="grid gap-3 sm:grid-cols-2">
-                  {filteredStaff.map((st) => (
-                    <div key={st.id} className="rounded-3xl border border-gemini-border bg-gemini-surfaceAlt p-4">
-                      <div className="font-medium">{st.name}</div>
-                      <div className="text-xs text-gemini-muted">{st.email ?? 'No email'}</div>
-                      <div className="mt-2 text-xs text-gemini-muted">
-                        {st.is_qualified ? 'Qualified' : 'Pending Review'} · {st.credentials_count} credentials
+                          </tbody>
+                        </table>
                       </div>
-                    </div>
-                  ))}
-                  {filteredStaff.length === 0 && (
-                    <div className="rounded-3xl border border-gemini-border bg-gemini-surfaceAlt p-6 text-xs text-gemini-muted">
-                      {q
-                        ? `No teachers matching "${search}" in ${activeSchool.name}.`
-                        : `No teachers recorded for ${activeSchool.name} yet.`}
-                    </div>
-                  )}
-                </div>
-                );
-              })()}
+                    );
+                  })()}
+
+                  {schoolDetailTab === 'staff' && (() => {
+                    const q = search.trim().toLowerCase();
+                    const filteredStaff = (sData?.staff ?? []).filter(
+                      (st) =>
+                        !q ||
+                        st.name.toLowerCase().includes(q) ||
+                        (st.email ?? '').toLowerCase().includes(q),
+                    );
+                    return (
+                      <div className="grid gap-3 sm:grid-cols-2">
+                        {filteredStaff.map((st) => {
+                          const initials = st.name
+                            .split(/\s+/)
+                            .filter(Boolean)
+                            .slice(0, 2)
+                            .map((w) => w[0]?.toUpperCase() ?? '')
+                            .join('');
+                          return (
+                            <div
+                              key={st.id}
+                              className="flex items-start gap-3.5 rounded-3xl border border-gemini-border bg-gemini-elevated p-4 shadow-[var(--card-shadow)]"
+                            >
+                              <div className="flex h-11 w-11 shrink-0 items-center justify-center rounded-2xl bg-gemini-surface text-sm font-semibold text-gemini-primary">
+                                {initials || 'TR'}
+                              </div>
+                              <div className="min-w-0 flex-1">
+                                <div className="truncate font-semibold text-gemini-text">{st.name}</div>
+                                <div className="truncate text-xs text-gemini-muted">{st.email ?? 'No email'}</div>
+                                <div className="mt-2.5 flex flex-wrap items-center gap-1.5">
+                                  <span
+                                    className={`inline-flex items-center gap-1 rounded-full px-2.5 py-0.5 text-[11px] font-medium ${
+                                      st.is_qualified
+                                        ? 'bg-emerald-500/15 text-emerald-700 dark:text-emerald-300'
+                                        : 'bg-amber-500/15 text-amber-700 dark:text-amber-300'
+                                    }`}
+                                  >
+                                    <Icon name={st.is_qualified ? 'verified' : 'pending'} size={12} />
+                                    {st.is_qualified ? 'Qualified' : 'Pending Review'}
+                                  </span>
+                                  <span className="inline-flex rounded-full bg-gemini-surface px-2.5 py-0.5 font-mono text-[11px] text-gemini-muted">
+                                    {st.credentials_count} credentials
+                                  </span>
+                                </div>
+                              </div>
+                            </div>
+                          );
+                        })}
+                        {filteredStaff.length === 0 && (
+                          <div className="rounded-3xl border border-gemini-border bg-gemini-elevated p-6 text-xs text-gemini-muted sm:col-span-2">
+                            {q
+                              ? `No teachers matching "${search}" in ${activeSchool.name}.`
+                              : `No teachers recorded for ${activeSchool.name} yet.`}
+                          </div>
+                        )}
+                      </div>
+                    );
+                  })()}
+                </>
+              )}
             </div>
           );
         }

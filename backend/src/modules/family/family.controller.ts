@@ -271,6 +271,11 @@ export class FamilyController {
     return this.familyService.getMenuWithAllergens(ctx);
   }
 
+  @Get('schedule')
+  classSchedule(@Tenant() ctx: TenantContext, @Query('studentId') studentId?: string) {
+    return this.familyService.getClassSchedule(ctx, studentId);
+  }
+
   @Get('threads')
   threads(@Tenant() ctx: TenantContext) {
     return this.familyService.listFamilyThreads(ctx);

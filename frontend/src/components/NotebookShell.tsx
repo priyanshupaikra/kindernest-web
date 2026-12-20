@@ -47,6 +47,7 @@ interface NotebookShellProps {
   onPromptSubmit?: (text: string) => void;
   sourceCountLabel?: string;
   flush?: boolean;
+  playfulFont?: boolean;
   onOpenAcademySettings?: () => void;
   children: React.ReactNode;
 }
@@ -81,6 +82,7 @@ export function NotebookShell({
   onPromptSubmit,
   sourceCountLabel,
   flush = false,
+  playfulFont = false,
   onOpenAcademySettings,
   children,
 }: NotebookShellProps) {
@@ -272,10 +274,10 @@ export function NotebookShell({
     <div
       className={`flex flex-col bg-gemini-bg text-gemini-text ${
         flush ? 'h-screen overflow-hidden' : 'min-h-screen lg:h-screen lg:overflow-hidden'
-      }`}
+      } ${playfulFont ? 'portal-playful-font' : ''}`}
     >
       {/* Top Header */}
-      <header ref={headerRef} className="sticky top-0 z-30 flex h-16 items-center justify-between gap-2 border-b border-gemini-border/60 bg-gemini-elevated/95 px-3 backdrop-blur-sm sm:gap-3 sm:px-4 md:px-6">
+      <header ref={headerRef} className="sticky top-0 z-30 flex h-16 items-center justify-between gap-2 border-b border-gemini-border bg-gemini-bg/95 px-3 backdrop-blur-sm sm:gap-3 sm:px-4 md:px-6">
         <div className="flex min-w-0 items-center gap-2 sm:gap-3">
           <Link href={portalHome} className="flex shrink-0 items-center gap-2.5">
             <span className="flex h-9 w-9 items-center justify-center overflow-hidden rounded-full">
@@ -563,7 +565,7 @@ export function NotebookShell({
         {/* Desktop Left Rail */}
         {leftRail && (
           <aside
-            className={`hidden flex-col rounded-3xl bg-gemini-surface transition-all lg:flex lg:min-h-0 ${
+            className={`hidden flex-col rounded-3xl border border-gemini-border bg-gemini-surface shadow-[var(--card-shadow)] transition-all lg:flex lg:min-h-0 ${
               leftOpen ? 'w-72 p-4' : 'w-16 items-center p-2.5'
             }`}
           >
@@ -622,7 +624,7 @@ export function NotebookShell({
         )}
 
         {/* Center Canvas */}
-        <main className="flex min-h-0 min-w-0 flex-1 flex-col overflow-hidden rounded-3xl border border-gemini-border bg-gemini-bg">
+        <main className="flex min-h-0 min-w-0 flex-1 flex-col overflow-hidden rounded-3xl border border-gemini-border bg-gemini-elevated shadow-[var(--card-shadow)]">
           {subStatus?.read_only && pathname !== '/super-admin' && (
             <div
               role="alert"
@@ -688,7 +690,7 @@ export function NotebookShell({
 
         {/* Desktop Right Quick Actions Rail (always collapsed, icon-only) */}
         {hasRightPanel && studioActions && (
-          <aside className="hidden w-16 flex-col items-center rounded-3xl bg-gemini-surface p-2.5 xl:flex xl:min-h-0">
+          <aside className="hidden w-16 flex-col items-center rounded-3xl border border-gemini-border bg-gemini-surface p-2.5 shadow-[var(--card-shadow)] xl:flex xl:min-h-0">
             {!hideRightHeaderIcon && (
               <div className="mb-3 flex h-8 w-full shrink-0 items-center justify-center text-gemini-primary" title={rightTitle}>
                 <Icon name="bolt" size={18} />

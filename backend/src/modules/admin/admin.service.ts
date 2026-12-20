@@ -18,6 +18,16 @@ export interface ClassFeeItem {
   frequency: 'MONTHLY' | 'TERM' | 'ONE_TIME';
 }
 
+export interface ScheduleSlot {
+  id: string;
+  day: 'Mon' | 'Tue' | 'Wed' | 'Thu' | 'Fri' | 'Sat';
+  time: string;
+  end_time?: string;
+  block: string;
+  room_id?: string | null;
+  room: string;
+}
+
 @Injectable()
 export class AdminService {
   constructor(
@@ -1081,60 +1091,180 @@ export class AdminService {
     });
   }
 
-  async getLearningOverview(ctx: TenantContext) {
+  async getSchedules(ctx: TenantContext, filters?: { roomId?: string; day?: string }) {
     return this.prisma.withTenantContext(ctx, async (tx) => {
-      const [activities, rooms] = await Promise.all([
-        tx.activity.findMany({
-          where: {
-            organizationId: ctx.orgId,
-            ...(ctx.branchId ? { branchId: ctx.branchId } : {}),
-            deletedAt: null,
-          },
-          include: {
-            student: { select: { id: true, firstName: true, lastName: true, studentCode: true } },
-          },
-          orderBy: { occurredAt: 'desc' },
-          take: 100,
-        }),
-        tx.room.findMany({
-          where: {
-            organizationId: ctx.orgId,
-            ...(ctx.branchId ? { branchId: ctx.branchId } : {}),
-          },
-          select: { id: true, name: true, classCode: true },
-        }),
-      ]);
+      const branch = ctx.branchId
+        ? await tx.branch.findUnique({ where: { id: ctx.branchId }, select: { id: true, settings: true } })
+        : await tx.branch.findFirst({ where: { organizationId: ctx.orgId }, select: { id: true, settings: true } });
+      const saved = ((branch?.settings ?? {}) as Record<string, unknown>) || {};
+      let schedules = (Array.isArray(saved.schedules) ? saved.schedules : []) as ScheduleSlot[];
+      if (filters?.day) {
+        schedules = schedules.filter((s) => (s.day || 'Mon') === filters.day);
+      }
+      if (filters?.roomId) {
+        schedules = schedules.filter((s) => s.room_id === filters.roomId);
+      }
+      return { schedules };
+    });
+  }
 
-      const staffIds = Array.from(new Set(activities.map((a) => a.staffId).filter(Boolean)));
-      const staffUsers = staffIds.length
-        ? await tx.user.findMany({
-            where: { id: { in: staffIds } },
-            select: { id: true, fullName: true },
-          })
-        : [];
+  async createSchedule(
+    ctx: TenantContext,
+    input: {
+      day: ScheduleSlot['day'];
+      time: string;
+      end_time?: string;
+      block: string;
+      room_id?: string | null;
+      room: string;
+    },
+  ) {
+    return this.prisma.withTenantContext(ctx, async (tx) => {
+      const branch = ctx.branchId
+        ? await tx.branch.findUnique({ where: { id: ctx.branchId } })
+        : await tx.branch.findFirst({ where: { organizationId: ctx.orgId } });
+      if (!branch) {
+        throw new ApiException(HttpStatus.NOT_FOUND, 'NOT_FOUND', 'Branch not found.');
+      }
 
-      const roomMap = new Map(rooms.map((r) => [r.id, r]));
-      const staffMap = new Map(staffUsers.map((u) => [u.id, u.fullName]));
+      let roomName = input.room.trim();
+      let roomId: string | null = input.room_id ?? null;
+      if (roomId) {
+        const room = await tx.room.findFirst({
+          where: { id: roomId, organizationId: ctx.orgId },
+          select: { id: true, name: true, branchId: true },
+        });
+        if (!room) {
+          throw new ApiException(HttpStatus.NOT_FOUND, 'NOT_FOUND', 'Class not found.');
+        }
+        if (ctx.branchId && room.branchId !== ctx.branchId) {
+          throw new ApiException(HttpStatus.FORBIDDEN, 'FORBIDDEN_BRANCH', 'Cannot access class from another branch.');
+        }
+        roomName = room.name;
+        roomId = room.id;
+      }
 
-      return {
-        items: activities.map((a) => {
-          const room = roomMap.get(a.roomId);
-          return {
-            id: a.id,
-            type: a.type,
-            data: (a.data ?? {}) as Record<string, unknown>,
-            occurred_at: a.occurredAt.toISOString(),
-            student_id: a.student.id,
-            student_name: `${a.student.firstName} ${a.student.lastName}`,
-            student_code: a.student.studentCode,
-            room_id: a.roomId,
-            room_name: room?.name ?? 'Class',
-            class_code: room?.classCode ?? null,
-            teacher_id: a.staffId,
-            teacher_name: staffMap.get(a.staffId) ?? 'Teacher',
-          };
-        }),
+      const current = ((branch.settings ?? {}) as Record<string, unknown>) || {};
+      const existing = (Array.isArray(current.schedules) ? current.schedules : []) as ScheduleSlot[];
+      const schedule: ScheduleSlot = {
+        id: `sched-${randomUUID()}`,
+        day: input.day,
+        time: input.time.trim(),
+        ...(input.end_time?.trim() ? { end_time: input.end_time.trim() } : {}),
+        block: input.block.trim(),
+        room_id: roomId,
+        room: roomName,
       };
+      const nextSchedules = [...existing, schedule];
+
+      await tx.branch.update({
+        where: { id: branch.id },
+        data: {
+          settings: { ...current, schedules: nextSchedules } as unknown as Prisma.InputJsonValue,
+        },
+      });
+
+      return { schedule, schedules: nextSchedules };
+    });
+  }
+
+  async updateSchedule(
+    ctx: TenantContext,
+    id: string,
+    input: Partial<{
+      day: ScheduleSlot['day'];
+      time: string;
+      end_time?: string;
+      block: string;
+      room_id?: string | null;
+      room: string;
+    }>,
+  ) {
+    return this.prisma.withTenantContext(ctx, async (tx) => {
+      const branch = ctx.branchId
+        ? await tx.branch.findUnique({ where: { id: ctx.branchId } })
+        : await tx.branch.findFirst({ where: { organizationId: ctx.orgId } });
+      if (!branch) {
+        throw new ApiException(HttpStatus.NOT_FOUND, 'NOT_FOUND', 'Branch not found.');
+      }
+
+      const current = ((branch.settings ?? {}) as Record<string, unknown>) || {};
+      const existing = (Array.isArray(current.schedules) ? current.schedules : []) as ScheduleSlot[];
+      const idx = existing.findIndex((s) => s.id === id);
+      if (idx === -1) {
+        throw new ApiException(HttpStatus.NOT_FOUND, 'NOT_FOUND', 'Schedule slot not found.');
+      }
+
+      const prev = existing[idx];
+      let roomName = typeof input.room === 'string' ? input.room.trim() : prev.room;
+      let roomId = input.room_id !== undefined ? input.room_id : prev.room_id ?? null;
+
+      if (input.room_id) {
+        const room = await tx.room.findFirst({
+          where: { id: input.room_id, organizationId: ctx.orgId },
+          select: { id: true, name: true, branchId: true },
+        });
+        if (!room) {
+          throw new ApiException(HttpStatus.NOT_FOUND, 'NOT_FOUND', 'Class not found.');
+        }
+        if (ctx.branchId && room.branchId !== ctx.branchId) {
+          throw new ApiException(HttpStatus.FORBIDDEN, 'FORBIDDEN_BRANCH', 'Cannot access class from another branch.');
+        }
+        roomName = room.name;
+        roomId = room.id;
+      }
+
+      const updated: ScheduleSlot = {
+        ...prev,
+        ...(input.day ? { day: input.day } : {}),
+        ...(typeof input.time === 'string' ? { time: input.time.trim() } : {}),
+        ...(input.end_time !== undefined
+          ? input.end_time.trim()
+            ? { end_time: input.end_time.trim() }
+            : { end_time: undefined }
+          : {}),
+        ...(typeof input.block === 'string' ? { block: input.block.trim() } : {}),
+        room_id: roomId,
+        room: roomName,
+      };
+      if (!updated.end_time) delete updated.end_time;
+
+      const nextSchedules = existing.map((s) => (s.id === id ? updated : s));
+      await tx.branch.update({
+        where: { id: branch.id },
+        data: {
+          settings: { ...current, schedules: nextSchedules } as unknown as Prisma.InputJsonValue,
+        },
+      });
+
+      return { schedule: updated, schedules: nextSchedules };
+    });
+  }
+
+  async deleteSchedule(ctx: TenantContext, id: string) {
+    return this.prisma.withTenantContext(ctx, async (tx) => {
+      const branch = ctx.branchId
+        ? await tx.branch.findUnique({ where: { id: ctx.branchId } })
+        : await tx.branch.findFirst({ where: { organizationId: ctx.orgId } });
+      if (!branch) {
+        throw new ApiException(HttpStatus.NOT_FOUND, 'NOT_FOUND', 'Branch not found.');
+      }
+
+      const current = ((branch.settings ?? {}) as Record<string, unknown>) || {};
+      const existing = (Array.isArray(current.schedules) ? current.schedules : []) as ScheduleSlot[];
+      if (!existing.some((s) => s.id === id)) {
+        throw new ApiException(HttpStatus.NOT_FOUND, 'NOT_FOUND', 'Schedule slot not found.');
+      }
+
+      const nextSchedules = existing.filter((s) => s.id !== id);
+      await tx.branch.update({
+        where: { id: branch.id },
+        data: {
+          settings: { ...current, schedules: nextSchedules } as unknown as Prisma.InputJsonValue,
+        },
+      });
+
+      return { ok: true, schedules: nextSchedules };
     });
   }
 

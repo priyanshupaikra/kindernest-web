@@ -4,19 +4,19 @@
 
 :root {
   color-scheme: light;
-  --g-bg: #ffffff;
-  --g-surface: #f5f3ff;
-  --g-surface-alt: #faf9ff;
+  --g-bg: #fff7ec;
+  --g-surface: #f8efdd;
+  --g-surface-alt: #ffffff;
   --g-elevated: #ffffff;
-  --g-border: #e4ddfa;
-  --g-text: #1f1f1f;
-  --g-muted: #4b475c;
-  --g-primary: #7c3aed;
-  --g-pill: #7c3aed;
+  --g-border: #e9dfc8;
+  --g-text: #2a2150;
+  --g-muted: #5b5675;
+  --g-primary: #5b21b6;
+  --g-pill: #5b21b6;
   --g-pill-text: #ffffff;
-  --g-hover: #ede9fe;
-  --card-shadow: 0 4px 20px -2px rgba(124, 58, 237, 0.05), 0 2px 6px -1px rgba(0, 0, 0, 0.02);
-  --hero-gradient: linear-gradient(135deg, #dbeafe 0%, #ede9fe 50%, #fbcfe8 100%);
+  --g-hover: #ede3ff;
+  --card-shadow: 0 3px 0 #e9dfc8;
+  --hero-gradient: linear-gradient(135deg, #ffe9a8 0%, #fff4da 52%, #ede3ff 100%);
 }
 
 html.dark {
@@ -37,17 +37,18 @@ html.dark {
 }
 
 .bg-gemini-pill {
-  background-color: #7c3aed;
-  background-image: linear-gradient(135deg, #7c3aed 0%, #6d28d9 50%, #5b21b6 100%);
+  background-color: #5b21b6;
+  background-image: linear-gradient(135deg, #5b21b6 0%, #5b21b6 50%, #4c1d95 100%);
   color: #ffffff;
 }
 
 .hero-banner-gradient {
   background: var(--hero-gradient);
+  box-shadow: var(--card-shadow);
 }
 
 .stat-card-gradient-purple {
-  background: linear-gradient(180deg, rgba(237, 233, 254, 0.6) 0%, rgba(255, 255, 255, 0.9) 100%);
+  background: linear-gradient(180deg, rgba(237, 233, 254, 0.7) 0%, rgba(255, 255, 255, 0.96) 100%);
   box-shadow: var(--card-shadow);
 }
 html.dark .stat-card-gradient-purple {
@@ -55,7 +56,7 @@ html.dark .stat-card-gradient-purple {
 }
 
 .stat-card-gradient-green {
-  background: linear-gradient(180deg, rgba(209, 250, 229, 0.6) 0%, rgba(255, 255, 255, 0.9) 100%);
+  background: linear-gradient(180deg, rgba(209, 250, 229, 0.7) 0%, rgba(255, 255, 255, 0.96) 100%);
   box-shadow: var(--card-shadow);
 }
 html.dark .stat-card-gradient-green {
@@ -63,7 +64,7 @@ html.dark .stat-card-gradient-green {
 }
 
 .stat-card-gradient-amber {
-  background: linear-gradient(180deg, rgba(254, 243, 199, 0.6) 0%, rgba(255, 255, 255, 0.9) 100%);
+  background: linear-gradient(180deg, rgba(254, 243, 199, 0.75) 0%, rgba(255, 255, 255, 0.96) 100%);
   box-shadow: var(--card-shadow);
 }
 html.dark .stat-card-gradient-amber {
@@ -80,20 +81,15 @@ body {
   transition: background-color 0.25s ease, color 0.25s ease;
 }
 
-/* Custom Scrollbar */
+/* Hide scrollbars while keeping scroll functionality */
+* {
+  scrollbar-width: none;
+  -ms-overflow-style: none;
+}
 ::-webkit-scrollbar {
-  width: 6px;
-  height: 6px;
-}
-::-webkit-scrollbar-track {
-  background: transparent;
-}
-::-webkit-scrollbar-thumb {
-  background: rgba(124, 58, 237, 0.2);
-  border-radius: 9999px;
-}
-::-webkit-scrollbar-thumb:hover {
-  background: rgba(124, 58, 237, 0.4);
+  display: none;
+  width: 0;
+  height: 0;
 }
 
 code,
@@ -132,4 +128,32 @@ pre,
 
 .material-symbols-outlined.filled {
   font-variation-settings: 'FILL' 1, 'wght' 400, 'GRAD' 0, 'opsz' 24;
+}
+
+/* Marketing + Mobile font style (Fredoka headings + Nunito body) scoped to Parent & Teacher portals only */
+.portal-playful-font,
+.portal-playful-font button,
+.portal-playful-font input,
+.portal-playful-font select,
+.portal-playful-font textarea {
+  font-family: 'Nunito', system-ui, sans-serif;
+}
+
+.portal-playful-font h1,
+.portal-playful-font h2,
+.portal-playful-font h3,
+.portal-playful-font h4,
+.portal-playful-font .google-sans-flex {
+  font-family: 'Fredoka', 'Nunito', system-ui, sans-serif;
+}
+
+.portal-playful-font .font-mono,
+.portal-playful-font code,
+.portal-playful-font pre,
+.portal-playful-font .google-sans-code {
+  font-family: 'Google Sans Code', monospace;
+}
+
+.portal-playful-font .material-symbols-outlined {
+  font-family: 'Material Symbols Outlined';
 }
