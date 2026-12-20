@@ -41,7 +41,7 @@ describe('Dynamic Multi-Module Flows', () => {
       $transaction: jest.fn((fn) => fn(tx)),
     } as never;
 
-    const service = new SuperAdminService(prisma);
+    const service = new SuperAdminService(prisma, {} as never);
     const res = await service.onboardSchool(makeCtx('HQ_SUPER_ADMIN'), {
       school_name: schoolName,
       region_pack: region,
@@ -83,7 +83,7 @@ describe('Dynamic Multi-Module Flows', () => {
     const prisma = { withTenantContext: jest.fn((_c, fn) => fn(tx)) } as never;
     const audit = { logTx: jest.fn().mockResolvedValue({}) } as never;
 
-    const service = new AdminService(prisma, audit);
+    const service = new AdminService(prisma, audit, { assertSeatAvailable: jest.fn() } as never);
     const created = await service.createRoom(ctx, {
       name: `Class-${randomInt(100, 999)}`,
       age_band: '3-4y',

@@ -168,6 +168,7 @@ describe('Platform Features — Storage, Classroom Media, Broadcasts, Super Admi
         user: {
           findMany: jest.fn().mockResolvedValue([{ id: staffId, fullName: 'Kavita Joshi' }]),
         },
+        feedReaction: { findMany: jest.fn().mockResolvedValue([]) },
       };
       const prisma = { withTenantContext: jest.fn((_c, fn) => fn(tx)) } as never;
       const storage = {
@@ -243,7 +244,7 @@ describe('Platform Features — Storage, Classroom Media, Broadcasts, Super Admi
         auditLog: { create: jest.fn().mockResolvedValue({}) },
       } as never;
 
-      const service = new SuperAdminService(prisma);
+      const service = new SuperAdminService(prisma, {} as never);
       const res = await service.enterSchool(makeCtx('HQ_SUPER_ADMIN'), orgId);
 
       expect(res.org_id).toBe(orgId);
