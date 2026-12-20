@@ -2,8 +2,10 @@ import { z } from 'zod';
 
 export const CreateInquirySchema = z.object({
   parent_name: z.string().min(1),
-  parent_email: z.string().email(),
+  parent_email: z.string().email().optional(),
+  parent_phone: z.string().min(6).optional(),
   student_name: z.string().min(1),
+  description: z.string().max(1000).optional(),
   sibling_enrolled: z.boolean().optional().default(false),
   desired_start: z.string().optional(),
 });

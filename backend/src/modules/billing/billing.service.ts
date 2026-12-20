@@ -1,9 +1,16 @@
-import { HttpStatus, Injectable } from '@nestjs/common';
+import { HttpStatus, Injectable, Optional } from '@nestjs/common';
 import { InvoiceStatus, LedgerEntryType } from '@prisma/client';
 import { createHmac, randomUUID, timingSafeEqual } from 'node:crypto';
 import { AuditService } from '../../common/audit/audit.service';
 import { ApiException } from '../../common/errors/api-error';
 import { TenantContext } from '../../common/middleware/tenant-context.middleware';
+import {
+  invoiceCreatedEvent,
+  invoiceOverdueEvent,
+  paymentReceivedEvent,
+  refFromSerialized,
+} from '../../common/notifications/billing-notifications';
+import { NotificationPublisherService } from '../../common/notifications/notification-publisher.service';
 import { RedisService } from '../../common/redis/redis.service';
 import { PrismaService } from '../../prisma/prisma.service';
 import { RealtimeService } from '../realtime/realtime.module';
@@ -15,7 +22,25 @@ export class BillingService {
     private readonly audit: AuditService,
     private readonly redis: RedisService,
     private readonly realtime: RealtimeService,
+    @Optional() private readonly notifier?: NotificationPublisherService,
   ) {}
+
+  /** Publishes after the DB transaction has committed; never throws. */
+  private notifySettlement(result: {
+    payment_id: string;
+    amount_minor: number;
+    invoice: ReturnType<BillingService['serializeInvoice']>;
+  }) {
+    if (!this.notifier) return;
+    void this.notifier.publish(
+      paymentReceivedEvent(
+        refFromSerialized(result.invoice),
+        result.payment_id,
+        result.amount_minor,
+        result.invoice.status === InvoiceStatus.PAID,
+      ),
+    );
+  }
 
   async createPlan(
     ctx: TenantContext,
@@ -156,6 +181,15 @@ export class BillingService {
     });
 
     await this.redis.set(cacheKey, JSON.stringify(result), 86400);
+    if (this.notifier) {
+      void this.notifier.publish(
+        invoiceCreatedEvent(
+          refFromSerialized(result.invoice),
+          input.description,
+          result.invoice.due_date,
+        ),
+      );
+    }
     return result;
   }
 
@@ -184,7 +218,7 @@ export class BillingService {
     ctx: TenantContext,
     input: { invoice_id: string; amount_minor: number; reason: string },
   ) {
-    return this.prisma.withTenantContext(ctx, async (tx) => {
+    const outcome = await this.prisma.withTenantContext(ctx, async (tx) => {
       const invoice = await tx.invoice.findFirst({
         where: { id: input.invoice_id, organizationId: ctx.orgId },
       });
@@ -234,6 +268,10 @@ export class BillingService {
 
       return this.serializeInvoice(updated);
     });
+    if (this.notifier) {
+      void this.notifier.publish(invoiceOverdueEvent(refFromSerialized(outcome), input.reason));
+    }
+    return outcome;
   }
 
   async listInvoices(ctx: TenantContext, page = 1, pageSize = 25) {
@@ -320,7 +358,7 @@ export class BillingService {
     invoiceId: string,
     input: { amount_minor?: number; method?: string },
   ) {
-    return this.prisma.withTenantContext(ctx, async (tx) => {
+    const outcome = await this.prisma.withTenantContext(ctx, async (tx) => {
       const invoice = await tx.invoice.findFirst({
         where: {
           id: invoiceId,
@@ -395,6 +433,8 @@ export class BillingService {
         invoice: this.serializeInvoice(updated),
       };
     });
+    this.notifySettlement(outcome);
+    return outcome;
   }
 
   getActiveGateway(): 'cashfree' | 'razorpay' {
@@ -585,7 +625,7 @@ export class BillingService {
       );
     }
 
-    return this.prisma.withTenantContext(ctx, async (tx) => {
+    const outcome = await this.prisma.withTenantContext(ctx, async (tx) => {
       const invoice = await tx.invoice.findFirst({
         where: { id: invoiceId, organizationId: ctx.orgId },
         include: { payments: true },
@@ -671,6 +711,8 @@ export class BillingService {
         invoice: this.serializeInvoice(updated),
       };
     });
+    this.notifySettlement(outcome);
+    return outcome;
   }
 
   async createRazorpayOrder(ctx: TenantContext, invoiceId: string, amountMinor?: number) {
@@ -777,7 +819,7 @@ export class BillingService {
       );
     }
 
-    return this.prisma.withTenantContext(ctx, async (tx) => {
+    const outcome = await this.prisma.withTenantContext(ctx, async (tx) => {
       const invoice = await tx.invoice.findFirst({
         where: { id: invoiceId, organizationId: ctx.orgId },
         include: { payments: true },
@@ -863,6 +905,8 @@ export class BillingService {
         invoice: this.serializeInvoice(updated),
       };
     });
+    this.notifySettlement(outcome);
+    return outcome;
   }
 
   serializeInvoice(inv: {
@@ -916,5 +960,203 @@ export class BillingService {
           }
         : {}),
     };
+  }
+
+  async generateMonthlyInvoices(
+    ctx: TenantContext,
+    input: {
+      month: string;
+      due_date?: string;
+      student_id?: string;
+      room_id?: string;
+      custom_amount_minor?: number;
+      description?: string;
+    },
+  ) {
+    const [yrStr, moStr] = input.month.split('-');
+    const year = Number(yrStr);
+    const monthIdx = Number(moStr) - 1;
+    const monthStart = new Date(Date.UTC(year, monthIdx, 1));
+    const monthEnd = new Date(Date.UTC(year, monthIdx + 1, 0, 23, 59, 59));
+    const dueDate = input.due_date
+      ? new Date(input.due_date)
+      : new Date(Date.UTC(year, monthIdx, 10));
+
+    return this.prisma.withTenantContext(ctx, async (tx) => {
+      const students = await tx.student.findMany({
+        where: {
+          organizationId: ctx.orgId,
+          ...(ctx.branchId ? { branchId: ctx.branchId } : {}),
+          status: 'ACTIVE',
+          ...(input.student_id ? { id: input.student_id } : {}),
+          ...(input.room_id
+            ? { roomAssignments: { some: { roomId: input.room_id, assignedTo: null } } }
+            : {}),
+        },
+        include: {
+          roomAssignments: {
+            where: { assignedTo: null },
+            include: { room: true },
+          },
+        },
+      });
+
+      const isSingleCustom = Boolean(input.student_id && input.custom_amount_minor !== undefined);
+      let generatedCount = 0;
+      let skippedCount = 0;
+
+      for (const s of students) {
+        if (!isSingleCustom) {
+          const existing = await tx.invoice.findFirst({
+            where: {
+              organizationId: ctx.orgId,
+              studentId: s.id,
+              dueDate: { gte: monthStart, lte: monthEnd },
+            },
+            select: { id: true },
+          });
+          if (existing) {
+            skippedCount += 1;
+            continue;
+          }
+        }
+
+        const room = s.roomAssignments[0]?.room;
+        const feeItems = Array.isArray(room?.feeItems)
+          ? (room.feeItems as Array<{ title?: string; amount_minor?: number }>)
+          : [];
+
+        const lines: Array<{ description: string; amountMinor: bigint }> = [];
+        let totalMinor = 0;
+
+        if (input.custom_amount_minor !== undefined) {
+          totalMinor = input.custom_amount_minor;
+          lines.push({
+            description: input.description || `Tuition Fee (${input.month})`,
+            amountMinor: BigInt(totalMinor),
+          });
+        } else {
+          const baseFee = Number(room?.baseFeeMinor ?? 0);
+          if (baseFee > 0) {
+            totalMinor += baseFee;
+            lines.push({
+              description: `${room?.name ?? 'Class'} Base Fee (${input.month})`,
+              amountMinor: BigInt(baseFee),
+            });
+          }
+          for (const item of feeItems) {
+            const amt = Number(item.amount_minor ?? 0);
+            if (amt > 0) {
+              totalMinor += amt;
+              lines.push({
+                description: `${item.title || 'Fee Item'} (${input.month})`,
+                amountMinor: BigInt(amt),
+              });
+            }
+          }
+        }
+
+        if (totalMinor <= 0) {
+          skippedCount += 1;
+          continue;
+        }
+
+        await tx.invoice.create({
+          data: {
+            organizationId: ctx.orgId,
+            branchId: s.branchId,
+            studentId: s.id,
+            status: InvoiceStatus.ISSUED,
+            totalMinor: BigInt(totalMinor),
+            currency: 'INR',
+            dueDate,
+            lines: { create: lines },
+          },
+        });
+        generatedCount += 1;
+      }
+
+      return {
+        month: input.month,
+        generated_count: generatedCount,
+        skipped_count: skippedCount,
+      };
+    });
+  }
+
+  async updateInvoiceAmount(
+    ctx: TenantContext,
+    invoiceId: string,
+    input: { total_minor: number; discount_reason?: string },
+  ) {
+    return this.prisma.withTenantContext(ctx, async (tx) => {
+      const invoice = await tx.invoice.findFirst({
+        where: {
+          id: invoiceId,
+          organizationId: ctx.orgId,
+          ...(ctx.branchId ? { branchId: ctx.branchId } : {}),
+        },
+        include: { payments: true, lines: true },
+      });
+      if (!invoice) {
+        throw new ApiException(HttpStatus.NOT_FOUND, 'NOT_FOUND', 'Invoice not found.');
+      }
+
+      const paidSoFar = invoice.payments
+        .filter((p) => p.status === 'SETTLED')
+        .reduce((sum, p) => sum + Number(p.amountMinor), 0);
+
+      if (input.total_minor < paidSoFar) {
+        throw new ApiException(
+          HttpStatus.BAD_REQUEST,
+          'VALIDATION_ERROR',
+          `New amount (₹${(input.total_minor / 100).toFixed(0)}) cannot be less than already paid (₹${(paidSoFar / 100).toFixed(0)}).`,
+        );
+      }
+
+      const prevTotal = Number(invoice.totalMinor);
+      const diff = input.total_minor - prevTotal;
+      const nextStatus =
+        input.total_minor <= paidSoFar
+          ? InvoiceStatus.PAID
+          : paidSoFar > 0
+            ? InvoiceStatus.PARTIALLY_PAID
+            : InvoiceStatus.ISSUED;
+
+      if (diff !== 0) {
+        await tx.invoiceLine.create({
+          data: {
+            invoiceId: invoice.id,
+            description:
+              input.discount_reason?.trim() ||
+              (diff < 0 ? 'Admin Discount / Adjustment' : 'Admin Fee Adjustment'),
+            amountMinor: BigInt(diff),
+          },
+        });
+      }
+
+      const updated = await tx.invoice.update({
+        where: { id: invoice.id },
+        data: {
+          totalMinor: BigInt(input.total_minor),
+          status: nextStatus,
+        },
+        include: { lines: true, payments: true },
+      });
+
+      await this.audit.logTx(tx, ctx, {
+        entityType: 'invoice',
+        entityId: invoice.id,
+        action: 'INVOICE_AMOUNT_UPDATED',
+        beforeState: { total_minor: prevTotal, status: invoice.status },
+        afterState: {
+          total_minor: input.total_minor,
+          status: nextStatus,
+          reason: input.discount_reason ?? null,
+        },
+      });
+
+      return this.serializeInvoice(updated);
+    });
   }
 }

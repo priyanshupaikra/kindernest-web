@@ -4,9 +4,10 @@ import { randomInt, randomUUID } from 'node:crypto';
 import { AuditService } from '../../common/audit/audit.service';
 import { ApiException } from '../../common/errors/api-error';
 import { TenantContext } from '../../common/middleware/tenant-context.middleware';
-import { generateClassCode, generateStudentCode, hashSecret } from '../../common/security/crypto.util';
+import { generateClassCode, generateStudentCode, hashSecret, signJwt } from '../../common/security/crypto.util';
 import { StorageService } from '../../common/storage/storage.service';
 import { PrismaService } from '../../prisma/prisma.service';
+import { SubscriptionService } from '../subscription/subscription.service';
 
 export interface ClassFeeItem {
   id: string;
@@ -22,6 +23,7 @@ export class AdminService {
   constructor(
     private readonly prisma: PrismaService,
     private readonly audit: AuditService,
+    private readonly subscriptionService: SubscriptionService,
     private readonly storage?: StorageService,
   ) {}
 
@@ -128,6 +130,8 @@ export class AdminService {
     if (!ctx.branchId) {
       throw new ApiException(HttpStatus.BAD_REQUEST, 'VALIDATION_ERROR', 'Branch context required.');
     }
+
+    await this.subscriptionService.assertSeatAvailable(ctx.orgId, 1);
     const feeItems: ClassFeeItem[] = (input.fee_items ?? []).map((item) => ({
       id: item.id || randomUUID(),
       title: item.title,
@@ -456,6 +460,8 @@ export class AdminService {
       throw new ApiException(HttpStatus.BAD_REQUEST, 'VALIDATION_ERROR', 'Branch context required.');
     }
 
+    await this.subscriptionService.assertSeatAvailable(ctx.orgId, 1);
+
     return this.prisma.withTenantContext(ctx, async (tx) => {
       const student = await tx.student.create({
         data: {
@@ -513,7 +519,7 @@ export class AdminService {
     input: {
       first_name?: string;
       last_name?: string;
-      status?: 'PROSPECT' | 'WAITLISTED' | 'ACTIVE' | 'WITHDRAWN';
+      status?: 'PROSPECT' | 'WAITLISTED' | 'ACTIVE' | 'SUSPENDED' | 'INACTIVE' | 'WITHDRAWN';
       room_id?: string;
       allergens?: string[];
       interests?: string[];
@@ -527,6 +533,9 @@ export class AdminService {
       });
       if (!existing) {
         throw new ApiException(HttpStatus.NOT_FOUND, 'NOT_FOUND', 'Student not found.');
+      }
+      if (ctx.branchId && existing.branchId !== ctx.branchId) {
+        throw new ApiException(HttpStatus.FORBIDDEN, 'FORBIDDEN_BRANCH', 'Cannot access student from another branch.');
       }
 
       const updated = await tx.student.update({
@@ -575,7 +584,75 @@ export class AdminService {
         }
       }
 
+      if (input.status && input.status !== existing.status) {
+        await this.audit.logTx(tx, ctx, {
+          entityType: 'student',
+          entityId: studentId,
+          action: 'STUDENT_STATUS_UPDATED',
+          beforeState: { status: existing.status },
+          afterState: { status: input.status },
+        });
+      }
+
       return updated;
+    });
+  }
+
+  async deleteStudent(ctx: TenantContext, studentId: string) {
+    return this.prisma.withTenantContext(ctx, async (tx) => {
+      const existing = await tx.student.findFirst({
+        where: { id: studentId, organizationId: ctx.orgId },
+      });
+      if (!existing) {
+        throw new ApiException(HttpStatus.NOT_FOUND, 'NOT_FOUND', 'Student not found.');
+      }
+      if (ctx.branchId && existing.branchId !== ctx.branchId) {
+        throw new ApiException(HttpStatus.FORBIDDEN, 'FORBIDDEN_BRANCH', 'Cannot access student from another branch.');
+      }
+
+      const paymentCount = await tx.payment.count({
+        where: { organizationId: ctx.orgId, invoice: { studentId } },
+      });
+      if (paymentCount > 0) {
+        throw new ApiException(
+          HttpStatus.CONFLICT,
+          'VALIDATION_ERROR',
+          'Cannot delete a student with recorded payments. Suspend or deactivate instead.',
+        );
+      }
+
+      const invoices = await tx.invoice.findMany({
+        where: { organizationId: ctx.orgId, studentId },
+        select: { id: true },
+      });
+      const invoiceIds = invoices.map((inv) => inv.id);
+      if (invoiceIds.length > 0) {
+        await tx.autopayAttempt.deleteMany({ where: { invoiceId: { in: invoiceIds } } });
+        await tx.invoiceLine.deleteMany({ where: { invoiceId: { in: invoiceIds } } });
+        await tx.invoice.deleteMany({ where: { id: { in: invoiceIds } } });
+      }
+
+      await tx.roomAssignment.deleteMany({ where: { organizationId: ctx.orgId, studentId } });
+      await tx.allergy.deleteMany({ where: { organizationId: ctx.orgId, studentId } });
+      await tx.immunization.deleteMany({ where: { organizationId: ctx.orgId, studentId } });
+      await tx.approvedPickup.deleteMany({ where: { organizationId: ctx.orgId, studentId } });
+      await tx.guardianship.deleteMany({ where: { organizationId: ctx.orgId, studentId } });
+      await tx.activity.deleteMany({ where: { organizationId: ctx.orgId, studentId } });
+      await tx.attendanceEvent.deleteMany({ where: { organizationId: ctx.orgId, studentId } });
+      await tx.student.delete({ where: { id: studentId } });
+
+      await this.audit.logTx(tx, ctx, {
+        entityType: 'student',
+        entityId: studentId,
+        action: 'STUDENT_DELETED_BY_ADMIN',
+        beforeState: {
+          student_code: existing.studentCode,
+          name: `${existing.firstName} ${existing.lastName}`,
+          status: existing.status,
+        },
+      });
+
+      return { deleted: true, id: studentId };
     });
   }
 
@@ -817,6 +894,8 @@ export class AdminService {
     if (!ctx.branchId) {
       throw new ApiException(HttpStatus.BAD_REQUEST, 'VALIDATION_ERROR', 'Branch context required.');
     }
+
+    await this.subscriptionService.assertSeatAvailable(ctx.orgId, 1);
     return this.prisma.withTenantContext(ctx, async (tx) => {
       const ev = await tx.calendarEvent.create({
         data: {
@@ -990,6 +1069,120 @@ export class AdminService {
       }
 
       return this.getAcademySettings(ctx);
+    });
+  }
+
+  async getLearningOverview(ctx: TenantContext) {
+    return this.prisma.withTenantContext(ctx, async (tx) => {
+      const [activities, rooms] = await Promise.all([
+        tx.activity.findMany({
+          where: {
+            organizationId: ctx.orgId,
+            ...(ctx.branchId ? { branchId: ctx.branchId } : {}),
+            deletedAt: null,
+          },
+          include: {
+            student: { select: { id: true, firstName: true, lastName: true, studentCode: true } },
+          },
+          orderBy: { occurredAt: 'desc' },
+          take: 100,
+        }),
+        tx.room.findMany({
+          where: {
+            organizationId: ctx.orgId,
+            ...(ctx.branchId ? { branchId: ctx.branchId } : {}),
+          },
+          select: { id: true, name: true, classCode: true },
+        }),
+      ]);
+
+      const staffIds = Array.from(new Set(activities.map((a) => a.staffId).filter(Boolean)));
+      const staffUsers = staffIds.length
+        ? await tx.user.findMany({
+            where: { id: { in: staffIds } },
+            select: { id: true, fullName: true },
+          })
+        : [];
+
+      const roomMap = new Map(rooms.map((r) => [r.id, r]));
+      const staffMap = new Map(staffUsers.map((u) => [u.id, u.fullName]));
+
+      return {
+        items: activities.map((a) => {
+          const room = roomMap.get(a.roomId);
+          return {
+            id: a.id,
+            type: a.type,
+            data: (a.data ?? {}) as Record<string, unknown>,
+            occurred_at: a.occurredAt.toISOString(),
+            student_id: a.student.id,
+            student_name: `${a.student.firstName} ${a.student.lastName}`,
+            student_code: a.student.studentCode,
+            room_id: a.roomId,
+            room_name: room?.name ?? 'Class',
+            class_code: room?.classCode ?? null,
+            teacher_id: a.staffId,
+            teacher_name: staffMap.get(a.staffId) ?? 'Teacher',
+          };
+        }),
+      };
+    });
+  }
+
+  async enterParentDashboard(ctx: TenantContext, studentId: string, guardianshipId: string) {
+    return this.prisma.withTenantContext(ctx, async (tx) => {
+      const guardianship = await tx.guardianship.findFirst({
+        where: {
+          id: guardianshipId,
+          studentId,
+          organizationId: ctx.orgId,
+        },
+        include: {
+          guardian: { select: { id: true, fullName: true } },
+        },
+      });
+      if (!guardianship) {
+        throw new ApiException(HttpStatus.NOT_FOUND, 'NOT_FOUND', 'Parent link not found.');
+      }
+      if (ctx.branchId && guardianship.branchId !== ctx.branchId) {
+        throw new ApiException(
+          HttpStatus.FORBIDDEN,
+          'FORBIDDEN_BRANCH',
+          'Cannot access parent from another branch.',
+        );
+      }
+
+      const accessToken = signJwt(
+        {
+          sub: guardianship.guardianId,
+          org_id: guardianship.organizationId,
+          branch_id: guardianship.branchId,
+          role: 'PARENT',
+          branch_ids: [guardianship.branchId],
+        },
+        3600,
+      );
+
+      await this.audit.logTx(tx, ctx, {
+        entityType: 'guardianship',
+        entityId: guardianship.id,
+        action: 'ADMIN_ENTERED_PARENT_DASHBOARD',
+        afterState: {
+          guardian_id: guardianship.guardianId,
+          student_id: studentId,
+          relation: guardianship.relation,
+        },
+      });
+
+      return {
+        access_token: accessToken,
+        org_id: guardianship.organizationId,
+        branch_id: guardianship.branchId,
+        user_id: guardianship.guardianId,
+        full_name: guardianship.guardian.fullName,
+        relation: guardianship.relation,
+        role: 'PARENT' as const,
+      };
     });
   }
 }

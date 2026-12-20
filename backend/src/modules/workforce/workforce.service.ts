@@ -7,6 +7,7 @@ import { TenantContext } from '../../common/middleware/tenant-context.middleware
 import { hashSecret, signJwt } from '../../common/security/crypto.util';
 import { PrismaService } from '../../prisma/prisma.service';
 import { RealtimeService } from '../realtime/realtime.module';
+import { SubscriptionService } from '../subscription/subscription.service';
 
 @Injectable()
 export class WorkforceService {
@@ -14,6 +15,7 @@ export class WorkforceService {
     private readonly prisma: PrismaService,
     private readonly audit: AuditService,
     private readonly realtime: RealtimeService,
+    private readonly subscriptionService: SubscriptionService,
   ) {}
 
   async listStaff(ctx: TenantContext) {
@@ -57,6 +59,7 @@ export class WorkforceService {
             email: s.user.email,
             phone: s.user.phone,
             role: mem?.role ?? 'TEACHER',
+            status: s.status,
             is_qualified: s.isQualified,
             has_password: Boolean(s.user.passwordHash),
             assigned_rooms: assignedRooms,
@@ -87,6 +90,8 @@ export class WorkforceService {
         'Branch context is required.',
       );
     }
+
+    await this.subscriptionService.assertSeatAvailable(ctx.orgId, items.length);
 
     return this.prisma.withTenantContext(ctx, async (tx) => {
       const created = [];
@@ -224,6 +229,7 @@ export class WorkforceService {
       email?: string;
       phone?: string | null;
       role?: 'BRANCH_ADMIN' | 'TEACHER' | 'STAFF' | 'ACCOUNTANT';
+      status?: 'ACTIVE' | 'SUSPENDED';
       assigned_room_ids?: string[];
     },
   ) {
@@ -234,6 +240,13 @@ export class WorkforceService {
       });
       if (!profile) {
         throw new ApiException(HttpStatus.NOT_FOUND, 'NOT_FOUND', 'Staff member not found.');
+      }
+      if (ctx.branchId && profile.branchId !== ctx.branchId) {
+        throw new ApiException(
+          HttpStatus.FORBIDDEN,
+          'FORBIDDEN_BRANCH',
+          'Cannot access staff from another branch.',
+        );
       }
 
       if (input.email && input.email !== profile.user.email) {
@@ -275,6 +288,13 @@ export class WorkforceService {
         });
       }
 
+      if (input.status !== undefined) {
+        await tx.staffProfile.update({
+          where: { id: profile.id },
+          data: { status: input.status },
+        });
+      }
+
       await this.audit.logTx(tx, ctx, {
         entityType: 'staff_profile',
         entityId: profile.id,
@@ -283,6 +303,53 @@ export class WorkforceService {
       });
 
       return { id: profile.id, updated: true };
+    });
+  }
+
+  async deleteStaff(ctx: TenantContext, staffProfileId: string) {
+    return this.prisma.withTenantContext(ctx, async (tx) => {
+      const profile = await tx.staffProfile.findFirst({
+        where: { id: staffProfileId, organizationId: ctx.orgId },
+        include: { user: { select: { id: true, fullName: true, email: true } } },
+      });
+      if (!profile) {
+        throw new ApiException(HttpStatus.NOT_FOUND, 'NOT_FOUND', 'Staff member not found.');
+      }
+      if (ctx.branchId && profile.branchId !== ctx.branchId) {
+        throw new ApiException(
+          HttpStatus.FORBIDDEN,
+          'FORBIDDEN_BRANCH',
+          'Cannot delete staff from another branch.',
+        );
+      }
+
+      await tx.credential.deleteMany({
+        where: { organizationId: ctx.orgId, staffId: profile.id },
+      });
+      await tx.timeEntry.deleteMany({
+        where: { organizationId: ctx.orgId, staffId: profile.id },
+      });
+      await tx.membership.deleteMany({
+        where: {
+          organizationId: ctx.orgId,
+          branchId: profile.branchId,
+          userId: profile.userId,
+        },
+      });
+      await tx.staffProfile.delete({ where: { id: profile.id } });
+
+      await this.audit.logTx(tx, ctx, {
+        entityType: 'staff_profile',
+        entityId: profile.id,
+        action: 'STAFF_DELETED',
+        beforeState: {
+          user_id: profile.userId,
+          full_name: profile.user.fullName,
+          email: profile.user.email,
+        },
+      });
+
+      return { deleted: true, id: profile.id };
     });
   }
 
@@ -524,6 +591,13 @@ export class WorkforceService {
       });
       if (!profile) {
         throw new ApiException(HttpStatus.NOT_FOUND, 'NOT_FOUND', 'Staff member not found.');
+      }
+      if (profile.status === 'SUSPENDED') {
+        throw new ApiException(
+          HttpStatus.FORBIDDEN,
+          'FORBIDDEN_ROLE',
+          'This teacher is suspended and cannot enter the dashboard.',
+        );
       }
       const membership = await tx.membership.findFirst({
         where: {

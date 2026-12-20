@@ -15,27 +15,37 @@ export const UpdateActivitySchema = z.object({
   data: z.record(z.unknown()),
 });
 
-const ALLOWED_CONTENT_TYPES = [
+export const MAX_MEDIA_FILE_BYTES = 50 * 1024 * 1024; // 50 MB
+
+export const ALLOWED_MEDIA_CONTENT_TYPES = [
   'image/jpeg',
   'image/png',
   'image/webp',
   'image/gif',
+  'image/heic',
+  'image/heif',
   'video/mp4',
   'video/webm',
   'video/quicktime',
-  'application/pdf',
+  'video/x-m4v',
 ] as const;
 
 export const MediaUploadUrlSchema = z.object({
   filename: z.string().min(1).max(255),
-  kind: z.enum(['PHOTO', 'VIDEO', 'DOCUMENT']).default('PHOTO'),
+  kind: z.enum(['PHOTO', 'VIDEO']).default('PHOTO'),
   content_type: z
     .string()
     .refine(
-      (val) => (ALLOWED_CONTENT_TYPES as readonly string[]).includes(val),
-      'Unsupported file content_type.',
+      (val) => (ALLOWED_MEDIA_CONTENT_TYPES as readonly string[]).includes(val),
+      'Only image and video files are supported (PDFs and documents are not allowed).',
     )
     .default('image/jpeg'),
+  file_size: z
+    .number()
+    .int()
+    .positive()
+    .max(MAX_MEDIA_FILE_BYTES, 'File size exceeds the 50 MB maximum limit.')
+    .optional(),
 });
 
 export const MilestoneSchema = z.object({

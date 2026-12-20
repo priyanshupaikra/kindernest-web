@@ -1,14 +1,20 @@
-import { Body, Controller, Get, HttpCode, HttpStatus, Param, Patch, Post, Query } from '@nestjs/common';
+import { Body, Controller, Delete, Get, HttpCode, HttpStatus, Param, Patch, Post, Query } from '@nestjs/common';
 import { Role } from '@prisma/client';
 import { Tenant } from '../../common/decorators/tenant.decorator';
 import { Roles } from '../../common/guards/rbac.guard';
 import { TenantContext } from '../../common/middleware/tenant-context.middleware';
 import { ZodValidationPipe } from '../../common/pipes/zod-validation.pipe';
 import {
+  AssignSubscriptionSchema,
   CreateBranchSchema,
+  CreateCouponSchema,
   CreateGlobalUserSchema,
+  CreatePlanSchema,
   OnboardSchoolSchema,
+  UpdateCouponSchema,
+  UpdatePlanSchema,
   UpdateSchoolLogoSchema,
+  UpdateSubscriptionStatusSchema,
 } from './super-admin.schemas';
 import { SuperAdminService } from './super-admin.service';
 
@@ -94,5 +100,86 @@ export class SuperAdminController {
     @Body() body?: { branch_id?: string },
   ) {
     return this.superAdminService.enterSchool(ctx, orgId, body?.branch_id);
+  }
+
+  @Get('subscriptions')
+  listSubscriptions() {
+    return this.superAdminService.listSubscriptions();
+  }
+
+  @Post('subscriptions/assign')
+  @HttpCode(HttpStatus.OK)
+  assignSubscription(
+    @Body(new ZodValidationPipe(AssignSubscriptionSchema))
+    body: ReturnType<typeof AssignSubscriptionSchema.parse>,
+  ) {
+    return this.superAdminService.assignSubscription(body);
+  }
+
+  @Patch('subscriptions/:orgId/status')
+  updateSubscriptionStatus(
+    @Param('orgId') orgId: string,
+    @Body(new ZodValidationPipe(UpdateSubscriptionStatusSchema))
+    body: ReturnType<typeof UpdateSubscriptionStatusSchema.parse>,
+  ) {
+    return this.superAdminService.updateSubscriptionStatus(orgId, body.status);
+  }
+
+  @Get('coupons')
+  listCoupons() {
+    return this.superAdminService.listCoupons();
+  }
+
+  @Post('coupons')
+  @HttpCode(HttpStatus.CREATED)
+  createCoupon(
+    @Body(new ZodValidationPipe(CreateCouponSchema))
+    body: ReturnType<typeof CreateCouponSchema.parse>,
+  ) {
+    return this.superAdminService.createCoupon(body);
+  }
+
+  @Patch('coupons/:id')
+  updateCoupon(
+    @Param('id') id: string,
+    @Body(new ZodValidationPipe(UpdateCouponSchema))
+    body: ReturnType<typeof UpdateCouponSchema.parse>,
+  ) {
+    return this.superAdminService.updateCoupon(id, body);
+  }
+
+  @Delete('coupons/:id')
+  @HttpCode(HttpStatus.OK)
+  deleteCoupon(@Param('id') id: string) {
+    return this.superAdminService.deleteCoupon(id);
+  }
+
+  @Get('plans')
+  listPlans() {
+    return this.superAdminService.listPlans();
+  }
+
+  @Post('plans')
+  @HttpCode(HttpStatus.CREATED)
+  createPlan(
+    @Body(new ZodValidationPipe(CreatePlanSchema))
+    body: ReturnType<typeof CreatePlanSchema.parse>,
+  ) {
+    return this.superAdminService.createPlan(body);
+  }
+
+  @Patch('plans/:id')
+  updatePlan(
+    @Param('id') id: string,
+    @Body(new ZodValidationPipe(UpdatePlanSchema))
+    body: ReturnType<typeof UpdatePlanSchema.parse>,
+  ) {
+    return this.superAdminService.updatePlan(id, body);
+  }
+
+  @Delete('plans/:id')
+  @HttpCode(HttpStatus.OK)
+  deletePlan(@Param('id') id: string) {
+    return this.superAdminService.deletePlan(id);
   }
 }

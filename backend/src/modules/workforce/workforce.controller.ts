@@ -1,6 +1,7 @@
 import {
   Body,
   Controller,
+  Delete,
   Get,
   Header,
   HttpCode,
@@ -99,6 +100,13 @@ export class WorkforceController {
     body: ReturnType<typeof UpdateStaffSchema.parse>,
   ) {
     return this.workforceService.updateStaff(ctx, id, body);
+  }
+
+  @Delete('staff/:id')
+  @HttpCode(HttpStatus.OK)
+  @Roles('HQ_SUPER_ADMIN', 'BRANCH_ADMIN')
+  deleteStaff(@Tenant() ctx: TenantContext, @Param('id') id: string) {
+    return this.workforceService.deleteStaff(ctx, id);
   }
 
   @Get('schedules/mine')

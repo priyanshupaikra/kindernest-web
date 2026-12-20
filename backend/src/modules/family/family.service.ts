@@ -1,4 +1,4 @@
-import { HttpStatus, Injectable } from '@nestjs/common';
+import { HttpStatus, Injectable, Optional } from '@nestjs/common';
 import {
   ActivityStatus,
   ActivityVisibility,
@@ -14,6 +14,8 @@ import { ApiException } from '../../common/errors/api-error';
 import { TenantContext } from '../../common/middleware/tenant-context.middleware';
 import { RedisService } from '../../common/redis/redis.service';
 import { hashSecret } from '../../common/security/crypto.util';
+import { chatToStaffEvent } from '../../common/notifications/chat-notifications';
+import { NotificationPublisherService } from '../../common/notifications/notification-publisher.service';
 import { StorageService } from '../../common/storage/storage.service';
 import { PrismaService } from '../../prisma/prisma.service';
 import { BillingService } from '../billing/billing.service';
@@ -28,6 +30,7 @@ export class FamilyService {
     private readonly realtime: RealtimeService,
     private readonly billingService: BillingService,
     private readonly storage: StorageService,
+    @Optional() private readonly notifier?: NotificationPublisherService,
   ) {}
 
   private async getApprovedGuardianships(
@@ -1337,7 +1340,7 @@ export class FamilyService {
     threadId: string,
     input: { topic: string; body: string },
   ) {
-    return this.prisma.withTenantContext(ctx, async (tx) => {
+    const sent = await this.prisma.withTenantContext(ctx, async (tx) => {
       const thread = await tx.thread.findFirst({
         where: { id: threadId, organizationId: ctx.orgId },
       });
@@ -1362,8 +1365,23 @@ export class FamilyService {
         message_id: message.id,
       });
 
-      return message;
+      return { message, kind: thread.kind as 'TEACHER' | 'STAFF' | 'ADMIN', studentId: thread.studentId };
     });
+    if (this.notifier) {
+      void this.notifier.publish(
+        chatToStaffEvent({
+          orgId: ctx.orgId,
+          branchId: sent.message.branchId,
+          threadId: sent.message.threadId,
+          messageId: sent.message.id,
+          senderId: ctx.userId,
+          body: sent.message.body,
+          studentId: sent.studentId,
+          threadKind: sent.kind,
+        }),
+      );
+    }
+    return sent.message;
   }
 
   async markThreadRead(ctx: TenantContext, threadId: string) {

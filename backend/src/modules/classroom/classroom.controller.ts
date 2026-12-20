@@ -3,12 +3,15 @@ import {
   Controller,
   Delete,
   Get,
+  Headers,
   HttpCode,
   HttpStatus,
   Param,
   Patch,
   Post,
+  Put,
   Query,
+  Req,
 } from '@nestjs/common';
 import { Tenant } from '../../common/decorators/tenant.decorator';
 import { Roles } from '../../common/guards/rbac.guard';
@@ -93,6 +96,23 @@ export class ClassroomController {
   @HttpCode(HttpStatus.ACCEPTED)
   completeMedia(@Tenant() ctx: TenantContext, @Param('id') id: string) {
     return this.classroomService.completeMediaUpload(ctx, id);
+  }
+
+  @Put('media/:id/upload')
+  @Roles('HQ_SUPER_ADMIN', 'BRANCH_ADMIN', 'TEACHER', 'STAFF', 'PARENT')
+  @HttpCode(HttpStatus.OK)
+  uploadMediaDirect(
+    @Tenant() ctx: TenantContext,
+    @Param('id') id: string,
+    @Req() req: { body?: unknown },
+    @Headers('content-type') contentType?: string,
+  ) {
+    const buffer = Buffer.isBuffer(req.body)
+      ? req.body
+      : typeof req.body === 'string'
+        ? Buffer.from(req.body, 'binary')
+        : Buffer.alloc(0);
+    return this.classroomService.uploadMediaDirect(ctx, id, buffer, contentType || 'image/jpeg');
   }
 
   @Post('milestones')

@@ -6,12 +6,14 @@ import { ApiException } from '../../common/errors/api-error';
 import { TenantContext } from '../../common/middleware/tenant-context.middleware';
 import { generateStudentCode } from '../../common/security/crypto.util';
 import { PrismaService } from '../../prisma/prisma.service';
+import { SubscriptionService } from '../subscription/subscription.service';
 
 @Injectable()
 export class AdmissionsService {
   constructor(
     private readonly prisma: PrismaService,
     private readonly audit: AuditService,
+    private readonly subscriptionService: SubscriptionService,
   ) {}
 
   async getDashboard(ctx: TenantContext) {
@@ -65,8 +67,10 @@ export class AdmissionsService {
     ctx: TenantContext,
     input: {
       parent_name: string;
-      parent_email: string;
+      parent_email?: string;
+      parent_phone?: string;
       student_name: string;
+      description?: string;
       sibling_enrolled?: boolean;
       desired_start?: string;
     },
@@ -85,8 +89,10 @@ export class AdmissionsService {
           organizationId: ctx.orgId,
           branchId: ctx.branchId!,
           parentName: input.parent_name,
-          parentEmail: input.parent_email,
+          parentEmail: input.parent_email ?? null,
+          parentPhone: input.parent_phone ?? null,
           studentName: input.student_name,
+          description: input.description ?? null,
           siblingEnrolled: input.sibling_enrolled ?? false,
           desiredStart: input.desired_start ? new Date(input.desired_start) : null,
         },
@@ -183,6 +189,7 @@ export class AdmissionsService {
       packet_completed: boolean;
     },
   ) {
+    await this.subscriptionService.assertSeatAvailable(ctx.orgId, 1);
     if (!input.packet_completed) {
       throw new ApiException(
         HttpStatus.UNPROCESSABLE_ENTITY,
@@ -229,13 +236,16 @@ export class AdmissionsService {
         });
       }
 
-      let parentUser = await tx.user.findUnique({
-        where: { email: inquiry.parentEmail },
-      });
+      let parentUser = inquiry.parentEmail
+        ? await tx.user.findUnique({ where: { email: inquiry.parentEmail } })
+        : inquiry.parentPhone
+          ? await tx.user.findUnique({ where: { phone: inquiry.parentPhone } })
+          : null;
       if (!parentUser) {
         parentUser = await tx.user.create({
           data: {
-            email: inquiry.parentEmail,
+            email: inquiry.parentEmail ?? null,
+            phone: inquiry.parentPhone ?? null,
             fullName: inquiry.parentName,
           },
         });

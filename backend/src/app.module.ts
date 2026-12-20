@@ -13,8 +13,11 @@ import { ClassroomModule } from './modules/classroom/classroom.module';
 import { FamilyModule } from './modules/family/family.module';
 import { HealthController } from './modules/health/health.controller';
 import { MessagingModule } from './modules/messaging/messaging.module';
+import { NotificationIntegrationModule } from './modules/notification-integration/notification-integration.module';
 import { RealtimeModule } from './modules/realtime/realtime.module';
 import { StudentModule } from './modules/student/student.module';
+import { SubscriptionGuard } from './modules/subscription/subscription.guard';
+import { SubscriptionModule } from './modules/subscription/subscription.module';
 import { SuperAdminModule } from './modules/super-admin/super-admin.module';
 import { WebhooksModule } from './modules/webhooks/webhooks.module';
 import { WorkforceModule } from './modules/workforce/workforce.module';
@@ -37,8 +40,10 @@ import { PrismaModule } from './prisma/prisma.module';
     BillingModule,
     WebhooksModule,
     MessagingModule,
+    NotificationIntegrationModule,
     FamilyModule,
     StudentModule,
+    SubscriptionModule,
     SuperAdminModule,
   ],
   controllers: [HealthController],
@@ -50,6 +55,10 @@ import { PrismaModule } from './prisma/prisma.module';
     {
       provide: APP_GUARD,
       useClass: RbacGuard,
+    },
+    {
+      provide: APP_GUARD,
+      useClass: SubscriptionGuard,
     },
   ],
 })

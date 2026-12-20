@@ -6,6 +6,7 @@ import {
   HttpCode,
   HttpStatus,
   Param,
+  Patch,
   Post,
   Query,
 } from '@nestjs/common';
@@ -20,8 +21,10 @@ import {
   CreateChargeSchema,
   CreateRazorpayOrderSchema,
   CreateTuitionPlanSchema,
+  GenerateMonthlyInvoicesSchema,
   ImportRatesSchema,
   LateFeeSchema,
+  UpdateInvoiceAmountSchema,
   VerifyPaymentSchema,
   VerifyRazorpayPaymentSchema,
 } from './billing.schemas';
@@ -91,6 +94,26 @@ export class BillingController {
     @Query('page_size') pageSize?: string,
   ) {
     return this.billingService.listInvoices(ctx, Number(page) || 1, Number(pageSize) || 25);
+  }
+
+  @Post('invoices/generate-monthly')
+  @HttpCode(HttpStatus.CREATED)
+  generateMonthlyInvoices(
+    @Tenant() ctx: TenantContext,
+    @Body(new ZodValidationPipe(GenerateMonthlyInvoicesSchema))
+    body: ReturnType<typeof GenerateMonthlyInvoicesSchema.parse>,
+  ) {
+    return this.billingService.generateMonthlyInvoices(ctx, body);
+  }
+
+  @Patch('invoices/:id')
+  updateInvoiceAmount(
+    @Tenant() ctx: TenantContext,
+    @Param('id') id: string,
+    @Body(new ZodValidationPipe(UpdateInvoiceAmountSchema))
+    body: ReturnType<typeof UpdateInvoiceAmountSchema.parse>,
+  ) {
+    return this.billingService.updateInvoiceAmount(ctx, id, body);
   }
 
   @Post('autopay')

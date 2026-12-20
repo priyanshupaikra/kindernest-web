@@ -1,10 +1,12 @@
-import { HttpStatus, Injectable } from '@nestjs/common';
+import { HttpStatus, Injectable, Optional } from '@nestjs/common';
 import { AudienceScope, Prisma, ThreadKind } from '@prisma/client';
 import { randomUUID } from 'node:crypto';
 import { AuditService } from '../../common/audit/audit.service';
 import { ApiException } from '../../common/errors/api-error';
 import { TenantContext } from '../../common/middleware/tenant-context.middleware';
+import { chatToFamilyEvent } from '../../common/notifications/chat-notifications';
 import { NotificationClientService } from '../../common/notifications/notification-client.service';
+import { NotificationPublisherService } from '../../common/notifications/notification-publisher.service';
 import { PrismaService } from '../../prisma/prisma.service';
 import { RealtimeService } from '../realtime/realtime.service';
 
@@ -15,13 +17,14 @@ export class MessagingService {
     private readonly audit: AuditService,
     private readonly realtime: RealtimeService,
     private readonly notificationClient: NotificationClientService,
+    @Optional() private readonly notifier?: NotificationPublisherService,
   ) {}
 
   private allowedKindsForRole(role: string): ThreadKind[] {
     if (role === 'TEACHER' || role === 'STAFF') {
       return [ThreadKind.TEACHER, ThreadKind.STAFF];
     }
-    return [ThreadKind.ADMIN];
+    return [ThreadKind.ADMIN, ThreadKind.TEACHER, ThreadKind.STAFF];
   }
 
   private threadAccessWhere(ctx: TenantContext): Prisma.ThreadWhereInput {
@@ -36,7 +39,7 @@ export class MessagingService {
     }
     return {
       organizationId: ctx.orgId,
-      kind: ThreadKind.ADMIN,
+      kind: { in: [ThreadKind.ADMIN, ThreadKind.TEACHER, ThreadKind.STAFF] },
     };
   }
 
@@ -115,7 +118,7 @@ export class MessagingService {
 
       // Automatically ensure each active student has a thread for this role's channel
       for (const st of students) {
-        const hasThread = threads.some((t) => t.studentId === st.id);
+        const hasThread = threads.some((t) => t.studentId === st.id && t.kind === defaultKind);
         if (!hasThread) {
           await tx.thread.create({
             data: {
@@ -395,7 +398,7 @@ export class MessagingService {
     threadId: string,
     input: { topic: string; body: string; is_urgent: boolean },
   ) {
-    return this.prisma.withTenantContext(ctx, async (tx) => {
+    const sent = await this.prisma.withTenantContext(ctx, async (tx) => {
       const thread = await tx.thread.findFirst({
         where: { id: threadId, organizationId: ctx.orgId },
       });
@@ -432,8 +435,28 @@ export class MessagingService {
       return {
         ...message,
         delivery_status: inQuietHours ? 'QUEUED_FOR_MORNING' : 'DELIVERED',
+        _notify: {
+          studentId: thread.studentId,
+          kind: thread.kind as 'TEACHER' | 'STAFF' | 'ADMIN',
+        },
       };
     });
+    const { _notify, ...response } = sent;
+    if (this.notifier) {
+      const event = chatToFamilyEvent({
+        orgId: ctx.orgId,
+        branchId: response.branchId,
+        threadId: response.threadId,
+        messageId: response.id,
+        senderId: ctx.userId,
+        body: response.body,
+        isUrgent: response.isUrgent,
+        studentId: _notify.studentId,
+        threadKind: _notify.kind,
+      });
+      if (event) void this.notifier.publish(event);
+    }
+    return response;
   }
 
   async deleteMessage(ctx: TenantContext, messageId: string) {

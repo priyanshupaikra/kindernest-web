@@ -63,3 +63,17 @@ export const VerifyPaymentSchema = z.object({
   razorpay_signature: z.string().min(1).optional(),
   amount_minor: z.number().int().positive().optional(),
 });
+
+export const GenerateMonthlyInvoicesSchema = z.object({
+  month: z.string().regex(/^\d{4}-\d{2}$/, 'Month must be YYYY-MM format'),
+  due_date: z.string().optional(),
+  student_id: z.string().uuid().optional(),
+  room_id: z.string().uuid().optional(),
+  custom_amount_minor: z.number().int().nonnegative().optional(),
+  description: z.string().trim().max(200).optional(),
+});
+
+export const UpdateInvoiceAmountSchema = z.object({
+  total_minor: z.number().int().nonnegative(),
+  discount_reason: z.string().trim().max(200).optional(),
+});

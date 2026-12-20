@@ -7,6 +7,7 @@ import { TenantContext } from '../../common/middleware/tenant-context.middleware
 import { StorageService } from '../../common/storage/storage.service';
 import { PrismaService } from '../../prisma/prisma.service';
 import { RealtimeService } from '../realtime/realtime.module';
+import { ALLOWED_MEDIA_CONTENT_TYPES, MAX_MEDIA_FILE_BYTES } from './classroom.schemas';
 
 @Injectable()
 export class ClassroomService {
@@ -690,6 +691,61 @@ export class ClassroomService {
           'Uploaded object was not found in storage.',
         );
       }
+      if (head.contentLength && head.contentLength > MAX_MEDIA_FILE_BYTES) {
+        throw new ApiException(
+          HttpStatus.BAD_REQUEST,
+          'VALIDATION_ERROR',
+          'File size exceeds the 50 MB maximum limit.',
+        );
+      }
+
+      const updated = await tx.mediaAsset.update({
+        where: { id: mediaId },
+        data: { status: 'READY' },
+      });
+
+      return {
+        media_id: updated.id,
+        status: updated.status,
+        signed_url: await this.storage.getSignedDownloadUrl(updated.s3Key, 900),
+      };
+    });
+  }
+
+  async uploadMediaDirect(
+    ctx: TenantContext,
+    mediaId: string,
+    body: Buffer,
+    rawContentType: string,
+  ) {
+    const contentType = rawContentType.split(';')[0].trim().toLowerCase();
+    if (!(ALLOWED_MEDIA_CONTENT_TYPES as readonly string[]).includes(contentType)) {
+      throw new ApiException(
+        HttpStatus.BAD_REQUEST,
+        'VALIDATION_ERROR',
+        'Only image and video files are supported (PDFs and documents are not allowed).',
+      );
+    }
+    if (!body.length) {
+      throw new ApiException(HttpStatus.BAD_REQUEST, 'VALIDATION_ERROR', 'Empty file upload.');
+    }
+    if (body.length > MAX_MEDIA_FILE_BYTES) {
+      throw new ApiException(
+        HttpStatus.BAD_REQUEST,
+        'VALIDATION_ERROR',
+        'File size exceeds the 50 MB maximum limit.',
+      );
+    }
+
+    return this.prisma.withTenantContext(ctx, async (tx) => {
+      const existing = await tx.mediaAsset.findFirst({
+        where: { id: mediaId, organizationId: ctx.orgId },
+      });
+      if (!existing) {
+        throw new ApiException(HttpStatus.NOT_FOUND, 'NOT_FOUND', 'Media asset not found.');
+      }
+
+      await this.storage.putObject(existing.s3Key, body, contentType);
 
       const updated = await tx.mediaAsset.update({
         where: { id: mediaId },

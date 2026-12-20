@@ -40,7 +40,7 @@ const CreateStudentSchema = z.object({
 const UpdateStudentSchema = z.object({
   first_name: z.string().min(1).optional(),
   last_name: z.string().min(1).optional(),
-  status: z.enum(['PROSPECT', 'WAITLISTED', 'ACTIVE', 'WITHDRAWN']).optional(),
+  status: z.enum(['PROSPECT', 'WAITLISTED', 'ACTIVE', 'SUSPENDED', 'INACTIVE', 'WITHDRAWN']).optional(),
   room_id: z.string().uuid().optional(),
   allergens: z.array(z.string()).optional(),
   interests: z.array(z.string()).optional(),
@@ -82,6 +82,11 @@ export class AdminController {
   @Get('activities/summary')
   getActivitiesSummary(@Tenant() ctx: TenantContext, @Query('date') date?: string) {
     return this.adminService.getActivitiesSummary(ctx, date);
+  }
+
+  @Get('learning')
+  getLearningOverview(@Tenant() ctx: TenantContext) {
+    return this.adminService.getLearningOverview(ctx);
   }
 
   @Get('students/birthdays')
@@ -156,6 +161,12 @@ export class AdminController {
     return this.adminService.updateStudent(ctx, id, body);
   }
 
+  @Delete('students/:id')
+  @HttpCode(HttpStatus.OK)
+  deleteStudent(@Tenant() ctx: TenantContext, @Param('id') id: string) {
+    return this.adminService.deleteStudent(ctx, id);
+  }
+
   @Post('students/:id/guardians')
   @HttpCode(HttpStatus.CREATED)
   linkParent(
@@ -184,6 +195,16 @@ export class AdminController {
     @Param('guardianshipId') guardianshipId: string,
   ) {
     return this.adminService.generateParentCredentials(ctx, studentId, guardianshipId);
+  }
+
+  @Post('students/:studentId/guardians/:guardianshipId/enter')
+  @HttpCode(HttpStatus.OK)
+  enterParentDashboard(
+    @Tenant() ctx: TenantContext,
+    @Param('studentId') studentId: string,
+    @Param('guardianshipId') guardianshipId: string,
+  ) {
+    return this.adminService.enterParentDashboard(ctx, studentId, guardianshipId);
   }
 
   @Delete('students/:studentId/guardians/:guardianshipId')

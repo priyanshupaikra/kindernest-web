@@ -115,6 +115,18 @@ export class StorageService {
     }
   }
 
+  async putObject(key: string, body: Buffer, contentType: string): Promise<void> {
+    if (!this.client) return;
+    await this.client.send(
+      new PutObjectCommand({
+        Bucket: this.bucket,
+        Key: key,
+        Body: body,
+        ContentType: contentType,
+      }),
+    );
+  }
+
   async deleteObject(key: string): Promise<void> {
     if (!this.client) return;
     await this.client.send(

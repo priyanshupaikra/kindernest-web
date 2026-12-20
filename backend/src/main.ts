@@ -12,10 +12,26 @@ async function bootstrap() {
 
   const app = await NestFactory.create<NestFastifyApplication>(
     AppModule,
-    new FastifyAdapter({ logger: true }),
+    new FastifyAdapter({
+      logger: true,
+      bodyLimit: 55 * 1024 * 1024, // 55 MB to support up to 50 MB video uploads
+    }),
   );
 
-  app.setGlobalPrefix('api/v1');
+  // Allow raw binary image/video uploads on PUT /api/v1/media/:id/upload
+  const fastify = app.getHttpAdapter().getInstance();
+  const rawBufferParser = (
+    _req: unknown,
+    body: Buffer,
+    done: (err: Error | null, body?: Buffer) => void,
+  ) => {
+    done(null, body);
+  };
+  fastify.addContentTypeParser(/^(image|video)\//, { parseAs: 'buffer' }, rawBufferParser);
+  fastify.addContentTypeParser('application/octet-stream', { parseAs: 'buffer' }, rawBufferParser);
+
+  // The notification service calls /api/notification-integration/* (no /v1), so exclude it from the prefix.
+  app.setGlobalPrefix('api/v1', { exclude: ['api/notification-integration/(.*)'] });
   app.useGlobalFilters(new ApiExceptionFilter());
   const allowedOrigins = (process.env.CORS_ORIGIN?.split(',') ?? ['http://localhost:3001'])
     .map((o) => {
@@ -30,6 +46,16 @@ async function bootstrap() {
 
   app.enableCors({
     origin: allowedOrigins,
+    methods: ['GET', 'HEAD', 'PUT', 'PATCH', 'POST', 'DELETE', 'OPTIONS'],
+    allowedHeaders: [
+      'Content-Type',
+      'Authorization',
+      'X-Org-Id',
+      'X-Branch-Id',
+      'X-User-Id',
+      'X-Role',
+      'X-User-Role',
+    ],
     credentials: true,
   });
 

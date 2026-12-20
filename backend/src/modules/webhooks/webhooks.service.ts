@@ -1,7 +1,12 @@
-import { HttpStatus, Injectable } from '@nestjs/common';
+import { HttpStatus, Injectable, Optional } from '@nestjs/common';
 import { InvoiceStatus, LedgerEntryType, Prisma } from '@prisma/client';
 import { createHmac, timingSafeEqual } from 'node:crypto';
 import { ApiException } from '../../common/errors/api-error';
+import {
+  paymentFailedEvent,
+  paymentReceivedEvent,
+} from '../../common/notifications/billing-notifications';
+import { NotificationPublisherService } from '../../common/notifications/notification-publisher.service';
 import { verifyHmacSignature } from '../../common/security/crypto.util';
 import { PrismaService } from '../../prisma/prisma.service';
 import { RealtimeService } from '../realtime/realtime.module';
@@ -11,6 +16,7 @@ export class WebhooksService {
   constructor(
     private readonly prisma: PrismaService,
     private readonly realtime: RealtimeService,
+    @Optional() private readonly notifier?: NotificationPublisherService,
   ) {}
 
   private verifyCashfreeSignature(
@@ -189,8 +195,8 @@ export class WebhooksService {
               ? InvoiceStatus.PAID
               : InvoiceStatus.PARTIALLY_PAID;
 
-          await this.prisma.$transaction(async (tx) => {
-            await tx.payment.create({
+          const settledPayment = await this.prisma.$transaction(async (tx) => {
+            const created = await tx.payment.create({
               data: {
                 organizationId: invoice.organizationId,
                 branchId: invoice.branchId,
@@ -219,13 +225,57 @@ export class WebhooksService {
                 reason: `PSP webhook settlement (${normalizedProvider})`,
               },
             });
+            return created;
           });
+
+          if (this.notifier) {
+            void this.notifier.publish(
+              paymentReceivedEvent(
+                {
+                  id: invoice.id,
+                  orgId: invoice.organizationId,
+                  branchId: invoice.branchId,
+                  studentId: invoice.studentId,
+                  currency: invoice.currency,
+                  totalMinor: Number(invoice.totalMinor),
+                },
+                settledPayment.id,
+                Number(payMinor),
+                nextStatus === InvoiceStatus.PAID,
+              ),
+            );
+          }
 
           this.realtime.emit('invoice.updated', invoice.organizationId, invoice.branchId, {
             invoice_id: invoice.id,
             status: nextStatus,
           });
         }
+      }
+    }
+
+    const isFailedPayment =
+      eventType === 'payment.failed' ||
+      eventType === 'payment_intent.payment_failed' ||
+      (eventType === 'PAYMENT_FAILED_WEBHOOK') ||
+      (eventType === 'PAYMENT_SUCCESS_WEBHOOK' && String(cfPayment.payment_status ?? '') === 'FAILED');
+
+    if (isFailedPayment && invoiceId && this.notifier) {
+      const invoice = await this.prisma.invoice.findUnique({ where: { id: invoiceId } });
+      if (invoice) {
+        void this.notifier.publish(
+          paymentFailedEvent(
+            {
+              id: invoice.id,
+              orgId: invoice.organizationId,
+              branchId: invoice.branchId,
+              studentId: invoice.studentId,
+              currency: invoice.currency,
+              totalMinor: Number(invoice.totalMinor),
+            },
+            orderIdStr || providerEventId,
+          ),
+        );
       }
     }
 

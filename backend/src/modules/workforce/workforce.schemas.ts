@@ -21,6 +21,7 @@ export const UpdateStaffSchema = z.object({
   email: z.string().email().optional(),
   phone: z.string().min(6).nullable().optional(),
   role: z.enum(['BRANCH_ADMIN', 'TEACHER', 'STAFF', 'ACCOUNTANT']).optional(),
+  status: z.enum(['ACTIVE', 'SUSPENDED']).optional(),
   assigned_room_ids: z.array(z.string().uuid()).optional(),
 });
 

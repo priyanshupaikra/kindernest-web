@@ -61,12 +61,19 @@ describe('Platform Features — Storage, Classroom Media, Broadcasts, Super Admi
     it.each([
       ['PHOTO' as const, 'image/png', 'png'],
       ['VIDEO' as const, 'video/mp4', 'mp4'],
-      ['DOCUMENT' as const, 'application/pdf', 'pdf'],
-    ])('validates %s upload with %s and rejects unsafe MIME types', (kind, contentType, ext) => {
+    ])('validates %s upload with %s and rejects PDFs and unsafe MIME types', (kind, contentType, ext) => {
       const filename = `file-${randomInt(100, 999)}.${ext}`;
       expect(
         MediaUploadUrlSchema.parse({ filename, kind, content_type: contentType }),
       ).toEqual({ filename, kind, content_type: contentType });
+
+      expect(() =>
+        MediaUploadUrlSchema.parse({
+          filename: `doc-${randomInt(10, 99)}.pdf`,
+          kind,
+          content_type: 'application/pdf',
+        }),
+      ).toThrow();
 
       expect(() =>
         MediaUploadUrlSchema.parse({

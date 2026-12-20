@@ -1,16 +1,18 @@
 import { randomInt } from 'node:crypto';
 import { HttpStatus, Injectable } from '@nestjs/common';
-import { Role } from '@prisma/client';
+import { CouponTier, DiscountType, Role, SubscriptionCycle, SubscriptionStatus } from '@prisma/client';
 import { ApiException } from '../../common/errors/api-error';
 import { TenantContext } from '../../common/middleware/tenant-context.middleware';
 import { generateClassCode, hashSecret, signJwt } from '../../common/security/crypto.util';
 import { StorageService } from '../../common/storage/storage.service';
 import { PrismaService } from '../../prisma/prisma.service';
+import { SubscriptionService } from '../subscription/subscription.service';
 
 @Injectable()
 export class SuperAdminService {
   constructor(
     private readonly prisma: PrismaService,
+    private readonly subscriptionService: SubscriptionService,
     private readonly storage?: StorageService,
   ) {}
 
@@ -129,6 +131,9 @@ export class SuperAdminService {
       admin_name: string;
       admin_email: string;
       admin_password: string;
+      plan_id?: string;
+      cycle?: SubscriptionCycle;
+      coupon_code?: string;
     },
   ) {
     const existingAdmin = await this.prisma.user.findUnique({
@@ -205,6 +210,15 @@ export class SuperAdminService {
           role: Role.BRANCH_ADMIN,
         },
       });
+
+      if (input.plan_id) {
+        await this.subscriptionService.activatePlanTx(tx, {
+          organizationId: org.id,
+          planId: input.plan_id,
+          cycle: input.cycle ?? 'MONTHLY',
+          couponCode: input.coupon_code,
+        });
+      }
 
       return {
         organization: org,
@@ -302,6 +316,9 @@ export class SuperAdminService {
     const existing = await this.prisma.user.findUnique({ where: { email: input.email } });
     if (existing) {
       throw new ApiException(HttpStatus.CONFLICT, 'VALIDATION_ERROR', 'Email already in use.');
+    }
+    if (['BRANCH_ADMIN', 'TEACHER', 'STAFF', 'ACCOUNTANT'].includes(input.role)) {
+      await this.subscriptionService.assertSeatAvailable(input.organization_id, 1);
     }
 
     return this.prisma.$transaction(async (tx) => {
@@ -573,5 +590,239 @@ export class SuperAdminService {
       email: adminUser.email ?? '',
       temporary_password: temporaryPassword,
     };
+  }
+
+  async listSubscriptions() {
+    const orgs = await this.prisma.organization.findMany({
+      orderBy: { createdAt: 'desc' },
+      select: { id: true, name: true, createdAt: true },
+    });
+
+    const items = await Promise.all(
+      orgs.map(async (org) => {
+        const subStatus = await this.subscriptionService.getOrgSubscriptionStatus(org.id);
+        return {
+          organization_id: org.id,
+          school_name: org.name,
+          ...subStatus,
+        };
+      }),
+    );
+
+    return {
+      subscriptions: items,
+      catalog: this.subscriptionService.getPricingCatalog(),
+    };
+  }
+
+  async assignSubscription(input: {
+    organization_id: string;
+    plan_id?: string;
+    plan_name?: string;
+    seat_limit: number;
+    cycle: SubscriptionCycle;
+    base_price_inr?: number;
+    coupon_code?: string;
+  }) {
+    const org = await this.prisma.organization.findUnique({
+      where: { id: input.organization_id },
+      select: { id: true, name: true },
+    });
+    if (!org) {
+      throw new ApiException(HttpStatus.NOT_FOUND, 'NOT_FOUND', 'School organization not found.');
+    }
+
+    return this.prisma.$transaction(async (tx) => {
+      const saved = await this.subscriptionService.activatePlanTx(tx, {
+        organizationId: org.id,
+        planId: input.plan_id,
+        planName: input.plan_name,
+        seatLimit: input.seat_limit,
+        cycle: input.cycle,
+        basePriceInr: input.base_price_inr,
+        couponCode: input.coupon_code,
+      });
+
+      return {
+        id: saved.id,
+        organization_id: org.id,
+        school_name: org.name,
+        plan_id: saved.planId,
+        plan_name: saved.planName,
+        seat_limit: saved.seatLimit,
+        cycle: saved.cycle,
+        status: saved.status,
+        base_price_inr: saved.basePriceInr,
+        discount_inr: saved.discountInr,
+        final_price_inr: saved.finalPriceInr,
+        coupon_code: saved.couponCode,
+        starts_at: saved.startsAt.toISOString(),
+        expires_at: saved.expiresAt.toISOString(),
+      };
+    });
+  }
+
+  async updateSubscriptionStatus(orgId: string, status: SubscriptionStatus) {
+    const existing = await this.prisma.schoolSubscription.findUnique({
+      where: { organizationId: orgId },
+    });
+    if (!existing) {
+      throw new ApiException(
+        HttpStatus.NOT_FOUND,
+        'NOT_FOUND',
+        'No subscription assigned to this school yet. Assign a plan first.',
+      );
+    }
+
+    const data: { status: SubscriptionStatus; expiresAt?: Date } = { status };
+    if (status === 'ACTIVE' && existing.expiresAt.getTime() <= Date.now()) {
+      data.expiresAt = this.subscriptionService.computeExpiryDate(new Date(), existing.cycle);
+    }
+
+    const updated = await this.prisma.schoolSubscription.update({
+      where: { organizationId: orgId },
+      data,
+    });
+
+    return {
+      organization_id: updated.organizationId,
+      status: updated.status,
+      expires_at: updated.expiresAt.toISOString(),
+    };
+  }
+
+  async listCoupons() {
+    const coupons = await this.prisma.subscriptionCoupon.findMany({
+      orderBy: { createdAt: 'desc' },
+    });
+    return {
+      coupons: coupons.map((c) => ({
+        id: c.id,
+        code: c.code,
+        tier: c.tier,
+        discount_type: c.discountType,
+        discount_value: c.discountValue,
+        is_active: c.isActive,
+        valid_until: c.validUntil ? c.validUntil.toISOString() : null,
+        max_uses: c.maxUses,
+        used_count: c.usedCount,
+        created_at: c.createdAt.toISOString(),
+      })),
+    };
+  }
+
+  async createCoupon(input: {
+    code: string;
+    tier: CouponTier;
+    discount_type: DiscountType;
+    discount_value: number;
+    valid_until?: string;
+    max_uses?: number;
+  }) {
+    const code = input.code.trim().toUpperCase();
+    const existing = await this.prisma.subscriptionCoupon.findUnique({ where: { code } });
+    if (existing) {
+      throw new ApiException(HttpStatus.CONFLICT, 'VALIDATION_ERROR', `Coupon "${code}" already exists.`);
+    }
+    if (input.discount_type === 'PERCENT' && input.discount_value > 100) {
+      throw new ApiException(HttpStatus.BAD_REQUEST, 'VALIDATION_ERROR', 'Percentage discount cannot exceed 100%.');
+    }
+
+    const created = await this.prisma.subscriptionCoupon.create({
+      data: {
+        code,
+        tier: input.tier,
+        discountType: input.discount_type,
+        discountValue: input.discount_value,
+        validUntil: input.valid_until ? new Date(input.valid_until) : null,
+        maxUses: input.max_uses ?? null,
+      },
+    });
+
+    return {
+      id: created.id,
+      code: created.code,
+      tier: created.tier,
+      discount_type: created.discountType,
+      discount_value: created.discountValue,
+      is_active: created.isActive,
+      valid_until: created.validUntil ? created.validUntil.toISOString() : null,
+      max_uses: created.maxUses,
+      used_count: created.usedCount,
+    };
+  }
+
+  async updateCoupon(
+    id: string,
+    input: {
+      code?: string;
+      tier?: CouponTier;
+      discount_type?: DiscountType;
+      is_active?: boolean;
+      discount_value?: number;
+      valid_until?: string | null;
+      max_uses?: number | null;
+    },
+  ) {
+    const existing = await this.prisma.subscriptionCoupon.findUnique({ where: { id } });
+    if (!existing) {
+      throw new ApiException(HttpStatus.NOT_FOUND, 'NOT_FOUND', 'Coupon not found.');
+    }
+
+    const nextCode = input.code ? input.code.trim().toUpperCase() : undefined;
+    if (nextCode && nextCode !== existing.code) {
+      const conflict = await this.prisma.subscriptionCoupon.findUnique({ where: { code: nextCode } });
+      if (conflict) {
+        throw new ApiException(HttpStatus.CONFLICT, 'VALIDATION_ERROR', `Coupon "${nextCode}" already exists.`);
+      }
+    }
+
+    const effectiveType = input.discount_type ?? existing.discountType;
+    const effectiveVal = input.discount_value ?? existing.discountValue;
+    if (effectiveType === 'PERCENT' && effectiveVal > 100) {
+      throw new ApiException(HttpStatus.BAD_REQUEST, 'VALIDATION_ERROR', 'Percentage discount cannot exceed 100%.');
+    }
+
+    const updated = await this.prisma.subscriptionCoupon.update({
+      where: { id },
+      data: {
+        ...(nextCode !== undefined ? { code: nextCode } : {}),
+        ...(input.tier !== undefined ? { tier: input.tier } : {}),
+        ...(input.discount_type !== undefined ? { discountType: input.discount_type } : {}),
+        ...(input.is_active !== undefined ? { isActive: input.is_active } : {}),
+        ...(input.discount_value !== undefined ? { discountValue: input.discount_value } : {}),
+        ...(input.valid_until !== undefined
+          ? { validUntil: input.valid_until ? new Date(input.valid_until) : null }
+          : {}),
+        ...(input.max_uses !== undefined ? { maxUses: input.max_uses } : {}),
+      },
+    });
+
+    return { id: updated.id, code: updated.code, is_active: updated.isActive };
+  }
+
+  async deleteCoupon(id: string) {
+    const existing = await this.prisma.subscriptionCoupon.findUnique({ where: { id } });
+    if (!existing) {
+      throw new ApiException(HttpStatus.NOT_FOUND, 'NOT_FOUND', 'Coupon not found.');
+    }
+    await this.prisma.subscriptionCoupon.delete({ where: { id } });
+    return { deleted: true, id };
+  }
+
+  listPlans() {
+    return this.subscriptionService.listPlans(true);
+  }
+
+  createPlan(input: Parameters<SubscriptionService['createPlan']>[0]) {
+    return this.subscriptionService.createPlan(input);
+  }
+
+  updatePlan(id: string, input: Parameters<SubscriptionService['updatePlan']>[1]) {
+    return this.subscriptionService.updatePlan(id, input);
+  }
+
+  deletePlan(id: string) {
+    return this.subscriptionService.deletePlan(id);
   }
 }

@@ -25,6 +25,8 @@ enum StudentStatus {
   PROSPECT
   WAITLISTED
   ACTIVE
+  SUSPENDED
+  INACTIVE
   WITHDRAWN
 }
 
@@ -96,8 +98,9 @@ model Organization {
   currency   String   @default("INR")
   createdAt  DateTime @default(now()) @map("created_at")
 
-  branches    Branch[]
-  memberships Membership[]
+  branches     Branch[]
+  memberships  Membership[]
+  subscription SchoolSubscription?
 
   @@map("organizations")
 }
@@ -468,6 +471,7 @@ model StaffProfile {
   branchId       String  @map("branch_id") @db.Uuid
   userId         String  @unique @map("user_id") @db.Uuid
   isQualified    Boolean @default(true) @map("is_qualified")
+  status         String  @default("ACTIVE")
 
   user        User         @relation(fields: [userId], references: [id])
   credentials Credential[]
@@ -635,10 +639,12 @@ model Inquiry {
   id             String       @id @default(uuid()) @db.Uuid
   organizationId String       @map("organization_id") @db.Uuid
   branchId       String       @map("branch_id") @db.Uuid
-  parentName     String       @map("parent_name")
-  parentEmail    String       @map("parent_email")
-  studentName    String       @map("student_name")
-  stage          InquiryStage @default(NEW_INQUIRY)
+  parentName      String       @map("parent_name")
+  parentEmail     String?      @map("parent_email")
+  parentPhone     String?      @map("parent_phone")
+  studentName     String       @map("student_name")
+  description     String?
+  stage           InquiryStage @default(NEW_INQUIRY)
   siblingEnrolled Boolean     @default(false) @map("sibling_enrolled")
   desiredStart   DateTime?    @map("desired_start") @db.Date
   createdAt      DateTime     @default(now()) @map("created_at")
@@ -735,4 +741,112 @@ model CalendarEvent {
 
   @@index([organizationId, branchId, eventDate])
   @@map("calendar_events")
+}
+
+enum SubscriptionCycle {
+  MONTHLY
+  SIX_MONTH
+  YEARLY
+}
+
+enum SubscriptionStatus {
+  ACTIVE
+  EXPIRED
+  SUSPENDED
+}
+
+enum CouponTier {
+  BRONZE
+  SILVER
+  GOLD
+  FESTIVAL
+}
+
+enum DiscountType {
+  PERCENT
+  FLAT_INR
+}
+
+model SubscriptionPlan {
+  id                String   @id @default(uuid()) @db.Uuid
+  name              String
+  seatLimit         Int      @map("seat_limit")
+  description       String   @default("")
+  badge             String?
+  features          String[] @default([])
+  monthlyPriceInr   Int      @map("monthly_price_inr")
+  sixMonthPriceInr  Int      @map("six_month_price_inr")
+  yearlyPriceInr    Int      @map("yearly_price_inr")
+  isActive          Boolean  @default(true) @map("is_active")
+  sortOrder         Int      @default(0) @map("sort_order")
+  createdAt         DateTime @default(now()) @map("created_at")
+  updatedAt         DateTime @updatedAt @map("updated_at")
+
+  subscriptions SchoolSubscription[]
+
+  @@map("subscription_plans")
+}
+
+model SchoolSubscription {
+  id             String             @id @default(uuid()) @db.Uuid
+  organizationId String             @unique @map("organization_id") @db.Uuid
+  planId         String?            @map("plan_id") @db.Uuid
+  planName       String?            @map("plan_name")
+  seatLimit      Int                @default(100) @map("seat_limit")
+  cycle          SubscriptionCycle  @default(MONTHLY)
+  status         SubscriptionStatus @default(ACTIVE)
+  basePriceInr   Int                @default(0) @map("base_price_inr")
+  discountInr    Int                @default(0) @map("discount_inr")
+  finalPriceInr  Int                @default(0) @map("final_price_inr")
+  couponCode     String?            @map("coupon_code")
+  startsAt       DateTime           @default(now()) @map("starts_at")
+  expiresAt      DateTime           @map("expires_at")
+  createdAt      DateTime           @default(now()) @map("created_at")
+  updatedAt      DateTime           @updatedAt @map("updated_at")
+
+  organization Organization      @relation(fields: [organizationId], references: [id])
+  plan         SubscriptionPlan? @relation(fields: [planId], references: [id])
+
+  @@map("school_subscriptions")
+}
+
+model SubscriptionCoupon {
+  id            String       @id @default(uuid()) @db.Uuid
+  code          String       @unique
+  tier          CouponTier   @default(FESTIVAL)
+  discountType  DiscountType @default(PERCENT) @map("discount_type")
+  discountValue Int          @map("discount_value")
+  isActive      Boolean      @default(true) @map("is_active")
+  validUntil    DateTime?    @map("valid_until")
+  maxUses       Int?         @map("max_uses")
+  usedCount     Int          @default(0) @map("used_count")
+  createdAt     DateTime     @default(now()) @map("created_at")
+
+  @@map("subscription_coupons")
+}
+
+// ==========================================
+// NOTIFICATIONS (per-user in-app inbox / bell)
+// Written by the notification-integration delivery callback; read by the user.
+// ==========================================
+
+model UserNotification {
+  id             String    @id @default(uuid()) @db.Uuid
+  organizationId String    @map("organization_id") @db.Uuid
+  branchId       String?   @map("branch_id") @db.Uuid
+  userId         String    @map("user_id") @db.Uuid
+  eventType      String    @map("event_type")
+  title          String
+  body           String
+  link           String?
+  entityType     String?   @map("entity_type")
+  entityId       String?   @map("entity_id")
+  /// Idempotency: the notification service retries deliveries; one row per (user, key).
+  deliveryKey    String    @map("delivery_key")
+  readAt         DateTime? @map("read_at")
+  createdAt      DateTime  @default(now()) @map("created_at")
+
+  @@unique([userId, deliveryKey])
+  @@index([userId, readAt, createdAt(sort: Desc)])
+  @@map("user_notifications")
 }
