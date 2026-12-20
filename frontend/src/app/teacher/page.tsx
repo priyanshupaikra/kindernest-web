@@ -33,6 +33,11 @@ export default function TeacherPortalPage() {
   const [activeRoom, setActiveRoom] = useState('');
   const [activeRoomId, setActiveRoomId] = useState<string | null>(null);
   const [teacherView, setTeacherView] = useState<'home' | 'classes' | 'roster' | 'media' | 'chats'>('home');
+  const [teacherChatTab, setTeacherChatTab] = useState<'parent' | 'admin'>('parent');
+  const openChat = (tab: 'parent' | 'admin') => {
+    setTeacherChatTab(tab);
+    setTeacherView('chats');
+  };
   const [selectedClassDetailRoom, setSelectedClassDetailRoom] = useState<string | null>(null);
   const [contactStudent, setContactStudent] = useState<RosterStudent | null>(null);
   const [search, setSearch] = useState('');
@@ -594,7 +599,7 @@ export default function TeacherPortalPage() {
       },
     },
     { id: 'incident', label: 'Report Incident', icon: 'report', iconColor: 'text-allergy', onClick: () => setIncidentModalOpen(true) },
-    { id: 'chats', label: 'Parent Chats', icon: 'forum', onClick: () => setTeacherView('chats') },
+    { id: 'chats', label: 'Chat', icon: 'forum', onClick: () => openChat('parent') },
   ];
 
   return (
@@ -634,11 +639,18 @@ export default function TeacherPortalPage() {
           onClick: () => setTeacherView('media'),
         },
         {
-          id: 'chats',
-          label: 'Parent Chats',
-          icon: 'forum',
-          active: teacherView === 'chats',
-          onClick: () => setTeacherView('chats'),
+          id: 'chat-parent',
+          label: 'Chat · Parent',
+          icon: 'family_restroom',
+          active: teacherView === 'chats' && teacherChatTab === 'parent',
+          onClick: () => openChat('parent'),
+        },
+        {
+          id: 'chat-admin',
+          label: 'Chat · Admin',
+          icon: 'admin_panel_settings',
+          active: teacherView === 'chats' && teacherChatTab === 'admin',
+          onClick: () => openChat('admin'),
         },
       ]}
       rightTitle="Quick Actions"
@@ -746,21 +758,49 @@ export default function TeacherPortalPage() {
               </span>
               <Icon name="chevron_right" size={18} />
             </button>
-            <button
-              type="button"
-              onClick={() => setTeacherView('chats')}
-              className={`mt-2 flex w-full items-center justify-between rounded-2xl px-3.5 py-2.5 text-left text-sm transition ${
-                teacherView === 'chats'
-                  ? 'bg-gemini-pill text-gemini-pillText font-medium'
-                  : 'hover:bg-gemini-hover'
-              }`}
-            >
-              <span className="flex items-center gap-2">
-                <Icon name="forum" size={18} />
-                <span>Parent Chats</span>
-              </span>
-              <Icon name="chevron_right" size={18} />
-            </button>
+            <div className="mt-2">
+              <button
+                type="button"
+                onClick={() => openChat(teacherChatTab)}
+                className={`flex w-full items-center justify-between rounded-2xl px-3.5 py-2.5 text-left text-sm transition ${
+                  teacherView === 'chats' ? 'font-medium text-gemini-text' : 'hover:bg-gemini-hover'
+                }`}
+              >
+                <span className="flex items-center gap-2">
+                  <Icon name="forum" size={18} />
+                  <span>Chat</span>
+                </span>
+                <Icon name={teacherView === 'chats' ? 'expand_less' : 'expand_more'} size={18} />
+              </button>
+              {teacherView === 'chats' && (
+                <div className="mt-1 space-y-1 pl-5">
+              <button
+                type="button"
+                onClick={() => openChat('parent')}
+                className={`flex w-full items-center gap-2 rounded-2xl px-3.5 py-2 text-left text-sm transition ${
+                  teacherView === 'chats' && teacherChatTab === 'parent'
+                    ? 'bg-gemini-pill text-gemini-pillText font-medium'
+                    : 'hover:bg-gemini-hover'
+                }`}
+              >
+                <Icon name="family_restroom" size={16} />
+                <span>Parent</span>
+              </button>
+              <button
+                type="button"
+                onClick={() => openChat('admin')}
+                className={`flex w-full items-center gap-2 rounded-2xl px-3.5 py-2 text-left text-sm transition ${
+                  teacherView === 'chats' && teacherChatTab === 'admin'
+                    ? 'bg-gemini-pill text-gemini-pillText font-medium'
+                    : 'hover:bg-gemini-hover'
+                }`}
+              >
+                <Icon name="admin_panel_settings" size={16} />
+                <span>Admin</span>
+              </button>
+                </div>
+              )}
+            </div>
           </div>
         </div>
       }
@@ -797,7 +837,7 @@ export default function TeacherPortalPage() {
                 className="inline-flex items-center gap-2 rounded-full border border-gemini-border bg-gemini-elevated px-4 py-2.5 text-xs font-semibold text-gemini-text transition hover:bg-gemini-hover"
               >
                 <Icon name="forum" size={16} />
-                <span>Parent Chats</span>
+                <span>Chat</span>
               </button>
             </div>
           </div>
@@ -1098,7 +1138,11 @@ export default function TeacherPortalPage() {
           }}
         />
       ) : teacherView === 'chats' ? (
-        <StaffChatInbox mode="TEACHER" searchQuery={search} />
+        <StaffChatInbox
+          mode="TEACHER"
+          channel={teacherChatTab === 'admin' ? 'TEACHER_ADMIN' : 'TEACHER_PARENT'}
+          searchQuery={search}
+        />
       ) : (
       <>
       <div className="flex h-full min-h-[500px] flex-1 flex-col overflow-hidden">

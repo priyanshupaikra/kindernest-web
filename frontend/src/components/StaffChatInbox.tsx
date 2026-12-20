@@ -15,7 +15,14 @@ import { Icon } from './Icon';
 
 interface StaffChatInboxProps {
   mode: 'ADMIN' | 'TEACHER';
-  channel?: 'ALL' | 'PARENT' | 'PARENT_TEACHER' | 'STAFF' | 'CLASS';
+  channel?:
+    | 'ALL'
+    | 'PARENT'
+    | 'PARENT_TEACHER'
+    | 'STAFF'
+    | 'CLASS'
+    | 'TEACHER_PARENT'
+    | 'TEACHER_ADMIN';
   searchQuery?: string;
 }
 
@@ -90,7 +97,13 @@ export function StaffChatInbox({ mode, channel = 'ALL', searchQuery = '' }: Staf
   const channelThreads =
     channel === 'ALL'
       ? rawThreads
-      : rawThreads.filter((t) => threadChannel(t) === channel);
+      : rawThreads.filter((t) =>
+          channel === 'TEACHER_ADMIN'
+            ? t.recipient_type === 'ADMIN'
+            : channel === 'TEACHER_PARENT'
+              ? t.recipient_type !== 'ADMIN'
+              : threadChannel(t) === channel,
+        );
   const allThreads = [...channelThreads].sort((a, b) => {
     const aTime = new Date(a.last_message_at || a.messages?.[0]?.createdAt || 0).getTime();
     const bTime = new Date(b.last_message_at || b.messages?.[0]?.createdAt || 0).getTime();
@@ -215,7 +228,11 @@ export function StaffChatInbox({ mode, channel = 'ALL', searchQuery = '' }: Staf
                   : channel === 'PARENT_TEACHER'
                     ? 'Parent ↔ Teacher'
                     : 'Parents'
-              : 'Chats'}
+              : channel === 'TEACHER_ADMIN'
+                ? 'Admin'
+                : channel === 'TEACHER_PARENT'
+                  ? 'Parents'
+                  : 'Chats'}
           </h2>
         </div>
 
@@ -232,7 +249,11 @@ export function StaffChatInbox({ mode, channel = 'ALL', searchQuery = '' }: Staf
                       : channel === 'PARENT_TEACHER'
                         ? 'No parent ↔ teacher chats yet.'
                         : 'No parent chats yet.'
-                  : 'No chats yet.'}
+                  : channel === 'TEACHER_ADMIN'
+                    ? 'No admin chat yet.'
+                    : channel === 'TEACHER_PARENT'
+                      ? 'No parent chats yet.'
+                      : 'No chats yet.'}
             </div>
           ) : (
             threads.map((t) => {
