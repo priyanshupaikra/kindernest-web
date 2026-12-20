@@ -77,3 +77,20 @@ export const UpdateInvoiceAmountSchema = z.object({
   total_minor: z.number().int().nonnegative(),
   discount_reason: z.string().trim().max(200).optional(),
 });
+
+export const GatewaySettingsSchema = z.object({
+  active: z.enum(['cashfree', 'razorpay']).optional(),
+  cashfree: z
+    .object({
+      app_id: z.string().trim().min(3).max(120),
+      secret_key: z.string().trim().min(8).max(300).optional(),
+      env: z.enum(['sandbox', 'production']).default('sandbox'),
+    })
+    .optional(),
+  razorpay: z
+    .object({
+      key_id: z.string().trim().min(3).max(120),
+      key_secret: z.string().trim().min(8).max(300).optional(),
+    })
+    .optional(),
+});

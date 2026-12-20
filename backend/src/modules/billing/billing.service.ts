@@ -13,6 +13,7 @@ import {
 import { NotificationPublisherService } from '../../common/notifications/notification-publisher.service';
 import { RedisService } from '../../common/redis/redis.service';
 import { PrismaService } from '../../prisma/prisma.service';
+import { GatewayConfigService } from './gateway-config.service';
 import { RealtimeService } from '../realtime/realtime.module';
 
 @Injectable()
@@ -22,6 +23,7 @@ export class BillingService {
     private readonly audit: AuditService,
     private readonly redis: RedisService,
     private readonly realtime: RealtimeService,
+    private readonly gateways: GatewayConfigService,
     @Optional() private readonly notifier?: NotificationPublisherService,
   ) {}
 
@@ -437,38 +439,26 @@ export class BillingService {
     return outcome;
   }
 
-  getActiveGateway(): 'cashfree' | 'razorpay' {
-    const raw = process.env.PAYMENT_GATEWAY?.trim().toLowerCase();
-    if (raw === 'cashfree') return 'cashfree';
-    if (raw === 'razorpay') return 'razorpay';
-    if (process.env.CASHFREE_APP_ID?.trim() && process.env.CASHFREE_SECRET_KEY?.trim()) {
-      return 'cashfree';
-    }
-    return 'razorpay';
+  getActiveGateway(ctx: TenantContext): Promise<'cashfree' | 'razorpay'> {
+    return this.gateways.activeFor(ctx);
   }
 
-  private getCashfreeConfig(): { appId: string; secretKey: string; mode: 'sandbox' | 'production'; baseUrl: string } {
-    const appId = process.env.CASHFREE_APP_ID?.trim();
-    const secretKey = process.env.CASHFREE_SECRET_KEY?.trim();
-    if (!appId || !secretKey) {
+  private async getCashfreeConfig(
+    ctx: TenantContext,
+  ): Promise<{ appId: string; secretKey: string; mode: 'sandbox' | 'production'; baseUrl: string }> {
+    const cf = await this.gateways.cashfreeFor(ctx);
+    if (!cf) {
       throw new ApiException(
         HttpStatus.BAD_REQUEST,
         'VALIDATION_ERROR',
-        'Cashfree credentials are not configured.',
+        'Online payments are not set up for this school yet. Please contact the school.',
       );
     }
-    const envMode = process.env.CASHFREE_ENV?.trim().toLowerCase();
-    const isProd = envMode === 'production' && !appId.startsWith('TEST');
-    return {
-      appId,
-      secretKey,
-      mode: isProd ? 'production' : 'sandbox',
-      baseUrl: isProd ? 'https://api.cashfree.com/pg' : 'https://sandbox.cashfree.com/pg',
-    };
+    return cf;
   }
 
   async createPaymentOrder(ctx: TenantContext, invoiceId: string, amountMinor?: number) {
-    const gateway = this.getActiveGateway();
+    const gateway = await this.getActiveGateway(ctx);
     if (gateway === 'cashfree') {
       return this.createCashfreeOrder(ctx, invoiceId, amountMinor);
     }
@@ -488,7 +478,7 @@ export class BillingService {
       amount_minor?: number;
     },
   ) {
-    const gateway = input.gateway ?? this.getActiveGateway();
+    const gateway = input.gateway ?? (await this.getActiveGateway(ctx));
     if (gateway === 'cashfree') {
       if (!input.order_id) {
         throw new ApiException(HttpStatus.BAD_REQUEST, 'VALIDATION_ERROR', 'order_id is required.');
@@ -511,7 +501,7 @@ export class BillingService {
   }
 
   async createCashfreeOrder(ctx: TenantContext, invoiceId: string, amountMinor?: number) {
-    const cf = this.getCashfreeConfig();
+    const cf = await this.getCashfreeConfig(ctx);
     return this.prisma.withTenantContext(ctx, async (tx) => {
       const [invoice, payer] = await Promise.all([
         tx.invoice.findFirst({
@@ -596,7 +586,7 @@ export class BillingService {
     orderId: string,
     amountMinor?: number,
   ) {
-    const cf = this.getCashfreeConfig();
+    const cf = await this.getCashfreeConfig(ctx);
     const res = await fetch(`${cf.baseUrl}/orders/${encodeURIComponent(orderId)}`, {
       method: 'GET',
       headers: {
@@ -716,15 +706,15 @@ export class BillingService {
   }
 
   async createRazorpayOrder(ctx: TenantContext, invoiceId: string, amountMinor?: number) {
-    const keyId = process.env.RAZORPAY_KEY_ID?.trim();
-    const keySecret = process.env.RAZORPAY_KEY_SECRET?.trim();
-    if (!keyId || !keySecret) {
+    const rz = await this.gateways.razorpayFor(ctx);
+    if (!rz) {
       throw new ApiException(
         HttpStatus.BAD_REQUEST,
         'VALIDATION_ERROR',
-        'Razorpay credentials are not configured.',
+        'Online payments are not set up for this school yet. Please contact the school.',
       );
     }
+    const { keyId, keySecret } = rz;
 
     return this.prisma.withTenantContext(ctx, async (tx) => {
       const invoice = await tx.invoice.findFirst({
@@ -796,12 +786,12 @@ export class BillingService {
       amount_minor?: number;
     },
   ) {
-    const keySecret = process.env.RAZORPAY_KEY_SECRET?.trim();
+    const keySecret = (await this.gateways.razorpayFor(ctx))?.keySecret;
     if (!keySecret) {
       throw new ApiException(
         HttpStatus.BAD_REQUEST,
         'VALIDATION_ERROR',
-        'Razorpay secret is not configured.',
+        'Online payments are not set up for this school yet. Please contact the school.',
       );
     }
 

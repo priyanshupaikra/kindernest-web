@@ -21,6 +21,7 @@ import { SubscriptionModule } from './modules/subscription/subscription.module';
 import { SuperAdminModule } from './modules/super-admin/super-admin.module';
 import { WebhooksModule } from './modules/webhooks/webhooks.module';
 import { WorkforceModule } from './modules/workforce/workforce.module';
+import { PaymentLinksModule } from './modules/payment-links/payment-links.module';
 import { PrismaModule } from './prisma/prisma.module';
 
 @Module({
@@ -30,6 +31,7 @@ import { PrismaModule } from './prisma/prisma.module';
     }),
     CommonModule,
     PrismaModule,
+    PaymentLinksModule,
     RealtimeModule,
     AuthModule,
     AdminModule,

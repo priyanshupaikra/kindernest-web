@@ -47,6 +47,22 @@ export class RedisService implements OnModuleInit, OnModuleDestroy {
     });
   }
 
+  /** Atomic SET NX. Returns true when the key was created by this call. */
+  async setIfAbsent(key: string, value: string, ttlSeconds: number): Promise<boolean> {
+    if (this.client) {
+      try {
+        const res = await this.client.set(key, value, 'EX', ttlSeconds, 'NX');
+        return res === 'OK';
+      } catch {
+        // fallback below
+      }
+    }
+    const existing = this.memoryFallback.get(key);
+    if (existing && Date.now() <= existing.expiresAt) return false;
+    this.memoryFallback.set(key, { value, expiresAt: Date.now() + ttlSeconds * 1000 });
+    return true;
+  }
+
   async get(key: string): Promise<string | null> {
     if (this.client) {
       try {

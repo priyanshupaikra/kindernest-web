@@ -170,8 +170,8 @@ export class FamilyController {
   }
 
   @Get('billing/gateway')
-  billingGateway() {
-    return this.familyService.getActiveGateway();
+  billingGateway(@Tenant() ctx: TenantContext) {
+    return this.familyService.getActiveGateway(ctx);
   }
 
   @Post('billing/invoices/:id/payment/order')
@@ -277,8 +277,12 @@ export class FamilyController {
   }
 
   @Get('threads/:id/messages')
-  threadMessages(@Tenant() ctx: TenantContext, @Param('id') id: string) {
-    return this.familyService.getFamilyThreadMessages(ctx, id);
+  threadMessages(
+    @Tenant() ctx: TenantContext,
+    @Param('id') id: string,
+    @Query('after') after?: string,
+  ) {
+    return this.familyService.getFamilyThreadMessages(ctx, id, after);
   }
 
   @Post('threads/:id/messages')

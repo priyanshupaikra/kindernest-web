@@ -1019,6 +1019,10 @@ export class AdminService {
           website: typeof saved.website === 'string' ? saved.website : '',
           address: typeof saved.address === 'string' ? saved.address : '',
           academic_year: typeof saved.academic_year === 'string' ? saved.academic_year : '2026-27',
+          schedules: Array.isArray(saved.schedules) ? saved.schedules : [],
+          menus: Array.isArray(saved.menus) ? saved.menus : [],
+          expenses: Array.isArray(saved.expenses) ? saved.expenses : [],
+          paperwork: Array.isArray(saved.paperwork) ? saved.paperwork : [],
         },
       };
     });
@@ -1056,6 +1060,11 @@ export class AdminService {
         for (const key of allowedKeys) {
           if (typeof input[key] === 'string') {
             nextSettings[key] = (input[key] as string).trim();
+          }
+        }
+        for (const listKey of ['schedules', 'menus', 'expenses', 'paperwork']) {
+          if (Array.isArray(input[listKey])) {
+            nextSettings[listKey] = input[listKey];
           }
         }
         const branchName = typeof input.branch_name === 'string' ? input.branch_name.trim() : undefined;

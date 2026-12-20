@@ -25,6 +25,7 @@ export const AttachPaymentMethodSchema = z.object({
 export const FamilySendMessageSchema = z.object({
   topic: z.string().default('General'),
   body: z.string().min(1),
+  client_msg_id: z.string().uuid().optional(),
 });
 
 export const UpdateAllergiesSchema = z.object({

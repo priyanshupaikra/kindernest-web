@@ -8,8 +8,11 @@ import {
   Param,
   Patch,
   Post,
+  Put,
   Query,
+  Delete,
 } from '@nestjs/common';
+import { ApiException } from '../../common/errors/api-error';
 import { Tenant } from '../../common/decorators/tenant.decorator';
 import { Roles } from '../../common/guards/rbac.guard';
 import { TenantContext } from '../../common/middleware/tenant-context.middleware';
@@ -21,6 +24,7 @@ import {
   CreateChargeSchema,
   CreateRazorpayOrderSchema,
   CreateTuitionPlanSchema,
+  GatewaySettingsSchema,
   GenerateMonthlyInvoicesSchema,
   ImportRatesSchema,
   LateFeeSchema,
@@ -28,12 +32,53 @@ import {
   VerifyPaymentSchema,
   VerifyRazorpayPaymentSchema,
 } from './billing.schemas';
+import { GatewayConfigService } from './gateway-config.service';
 import { BillingService } from './billing.service';
 
 @Controller('billing')
 @Roles('HQ_SUPER_ADMIN', 'BRANCH_ADMIN', 'ACCOUNTANT')
 export class BillingController {
-  constructor(private readonly billingService: BillingService) {}
+  constructor(
+    private readonly billingService: BillingService,
+    private readonly gatewayConfig: GatewayConfigService,
+  ) {}
+
+  // ---- School payment gateway settings (fees are paid into the school's own account) ----
+
+  @Get('gateway-settings')
+  @Roles('HQ_SUPER_ADMIN', 'BRANCH_ADMIN')
+  getGatewaySettings(@Tenant() ctx: TenantContext) {
+    return this.gatewayConfig.getSettings(ctx);
+  }
+
+  @Put('gateway-settings')
+  @Roles('HQ_SUPER_ADMIN', 'BRANCH_ADMIN')
+  updateGatewaySettings(
+    @Tenant() ctx: TenantContext,
+    @Body(new ZodValidationPipe(GatewaySettingsSchema))
+    body: ReturnType<typeof GatewaySettingsSchema.parse>,
+  ) {
+    return this.gatewayConfig.updateSettings(ctx, body);
+  }
+
+  @Delete('gateway-settings/:provider')
+  @Roles('HQ_SUPER_ADMIN', 'BRANCH_ADMIN')
+  removeGateway(@Tenant() ctx: TenantContext, @Param('provider') provider: string) {
+    if (provider !== 'cashfree' && provider !== 'razorpay') {
+      throw new ApiException(HttpStatus.BAD_REQUEST, 'VALIDATION_ERROR', 'Unknown payment gateway.');
+    }
+    return this.gatewayConfig.removeGateway(ctx, provider);
+  }
+
+  @Post('gateway-settings/:provider/test')
+  @HttpCode(HttpStatus.OK)
+  @Roles('HQ_SUPER_ADMIN', 'BRANCH_ADMIN')
+  testGateway(@Tenant() ctx: TenantContext, @Param('provider') provider: string) {
+    if (provider !== 'cashfree' && provider !== 'razorpay') {
+      throw new ApiException(HttpStatus.BAD_REQUEST, 'VALIDATION_ERROR', 'Unknown payment gateway.');
+    }
+    return this.gatewayConfig.testConnection(ctx, provider);
+  }
 
   @Post('plans')
   @HttpCode(HttpStatus.CREATED)
@@ -143,8 +188,8 @@ export class BillingController {
   }
 
   @Get('gateway')
-  getGateway() {
-    return { gateway: this.billingService.getActiveGateway() };
+  async getGateway(@Tenant() ctx: TenantContext) {
+    return { gateway: await this.billingService.getActiveGateway(ctx) };
   }
 
   @Post('invoices/:id/payment/order')

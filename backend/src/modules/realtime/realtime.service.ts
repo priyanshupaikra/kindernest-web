@@ -10,6 +10,7 @@ export type RealtimeEventType =
   | 'status.changed'
   | 'allergy.updated'
   | 'chat.message'
+  | 'chat.read'
   | 'invoice.updated';
 
 export interface RealtimeEvent {

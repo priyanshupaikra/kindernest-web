@@ -422,7 +422,10 @@ export class AuthService {
           })
         : null;
 
-      const rawSettings = ((branch?.settings ?? {}) as Record<string, unknown>) || {};
+      // Never expose payment gateway credentials (even encrypted) to every logged-in user.
+      const { payment_gateways: _paymentGateways, ...rawSettings } =
+        ((branch?.settings ?? {}) as Record<string, unknown>) || {};
+      void _paymentGateways;
       const needsAdminFallback =
         !rawSettings.owner_name || !rawSettings.email || !rawSettings.phone;
       const branchAdminMembership = needsAdminFallback

@@ -15,6 +15,7 @@ export type NotificationEventType =
   | 'InvoiceOverdue'
   | 'PaymentReceived'
   | 'PaymentFailed'
+  | 'PaymentLinkShared'
   | 'ChatMessageSent'
   | 'AnnouncementPosted'
   | 'ReminderDue';
@@ -27,6 +28,7 @@ export const NOTIFICATION_EVENT_PRIORITY: Record<NotificationEventType, Notifica
   InvoiceOverdue: 'CRITICAL',
   PaymentReceived: 'NORMAL',
   PaymentFailed: 'CRITICAL',
+  PaymentLinkShared: 'NORMAL',
   ChatMessageSent: 'NORMAL',
   AnnouncementPosted: 'BULK',
   ReminderDue: 'NORMAL',

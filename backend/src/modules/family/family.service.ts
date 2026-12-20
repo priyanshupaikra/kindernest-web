@@ -13,6 +13,7 @@ import { AuditService } from '../../common/audit/audit.service';
 import { ApiException } from '../../common/errors/api-error';
 import { TenantContext } from '../../common/middleware/tenant-context.middleware';
 import { RedisService } from '../../common/redis/redis.service';
+import { abortSend, beginSend, finishSend, markThreadReadBy, peerReadAt } from '../messaging/chat-receipts';
 import { hashSecret } from '../../common/security/crypto.util';
 import { chatToStaffEvent } from '../../common/notifications/chat-notifications';
 import { NotificationPublisherService } from '../../common/notifications/notification-publisher.service';
@@ -429,6 +430,7 @@ export class FamilyService {
             student_id: link.studentId,
             first_name: student?.firstName ?? '',
             last_name: student?.lastName ?? '',
+            dob: student?.dob ? student.dob.toISOString().slice(0, 10) : null,
             room: roomObj?.name ?? null,
             class_code: roomObj?.classCode ?? null,
             relation: link.relation,
@@ -895,8 +897,8 @@ export class FamilyService {
     return result;
   }
 
-  getActiveGateway() {
-    return { gateway: this.billingService.getActiveGateway() };
+  async getActiveGateway(ctx: TenantContext) {
+    return { gateway: await this.billingService.getActiveGateway(ctx) };
   }
 
   async createFamilyPaymentOrder(ctx: TenantContext, invoiceId: string, amountMinor?: number) {
@@ -1164,7 +1166,7 @@ export class FamilyService {
     });
   }
 
-  async getFamilyThreadMessages(ctx: TenantContext, threadId: string) {
+  async getFamilyThreadMessages(ctx: TenantContext, threadId: string, after?: string) {
     return this.prisma.withTenantContext(ctx, async (tx) => {
       const thread = await tx.thread.findFirst({
         where: { id: threadId, organizationId: ctx.orgId },
@@ -1174,8 +1176,15 @@ export class FamilyService {
       }
       await this.assertStudentLinked(tx, ctx, thread.studentId);
 
+      const afterDate = after ? new Date(after) : null;
       const messages = await tx.message.findMany({
-        where: { threadId, deletedAt: null },
+        where: {
+          threadId,
+          deletedAt: null,
+          ...(afterDate && !Number.isNaN(afterDate.getTime())
+            ? { createdAt: { gt: afterDate } }
+            : {}),
+        },
         orderBy: { createdAt: 'asc' },
       });
 
@@ -1242,6 +1251,7 @@ export class FamilyService {
       );
 
       return {
+        peer_read_at: await peerReadAt(this.redis, threadId, ctx.userId),
         messages: messages.map((m) => {
           const info = senderMap.get(m.senderId);
           return {
@@ -1338,9 +1348,58 @@ export class FamilyService {
   async sendFamilyMessage(
     ctx: TenantContext,
     threadId: string,
+    input: { topic: string; body: string; client_msg_id?: string },
+  ) {
+    // Idempotent retry: same client_msg_id => return the message created the first time.
+    if (input.client_msg_id) {
+      const existingId = await beginSend(this.redis, ctx.userId, input.client_msg_id);
+      if (existingId) {
+        const existing = await this.prisma.withTenantContext(ctx, (tx) =>
+          tx.message.findFirst({ where: { id: existingId, organizationId: ctx.orgId, threadId } }),
+        );
+        if (existing) return existing;
+      }
+    }
+    let sent;
+    try {
+      sent = await this.sendFamilyMessageTx(ctx, threadId, input);
+    } catch (err) {
+      if (input.client_msg_id) await abortSend(this.redis, ctx.userId, input.client_msg_id);
+      throw err;
+    }
+    if (input.client_msg_id) {
+      await finishSend(this.redis, ctx.userId, input.client_msg_id, sent.message.id);
+    }
+    // Emit after commit so refetching clients always see the row.
+    this.realtime.emit('chat.message', ctx.orgId, sent.message.branchId, {
+      thread_id: sent.message.threadId,
+      message_id: sent.message.id,
+      sender_id: ctx.userId,
+      created_at: sent.message.createdAt.toISOString(),
+    });
+    if (this.notifier) {
+      void this.notifier.publish(
+        chatToStaffEvent({
+          orgId: ctx.orgId,
+          branchId: sent.message.branchId,
+          threadId: sent.message.threadId,
+          messageId: sent.message.id,
+          senderId: ctx.userId,
+          body: sent.message.body,
+          studentId: sent.studentId,
+          threadKind: sent.kind,
+        }),
+      );
+    }
+    return sent.message;
+  }
+
+  private async sendFamilyMessageTx(
+    ctx: TenantContext,
+    threadId: string,
     input: { topic: string; body: string },
   ) {
-    const sent = await this.prisma.withTenantContext(ctx, async (tx) => {
+    return this.prisma.withTenantContext(ctx, async (tx) => {
       const thread = await tx.thread.findFirst({
         where: { id: threadId, organizationId: ctx.orgId },
       });
@@ -1360,33 +1419,26 @@ export class FamilyService {
         },
       });
 
-      this.realtime.emit('chat.message', ctx.orgId, thread.branchId, {
-        thread_id: thread.id,
-        message_id: message.id,
-      });
-
       return { message, kind: thread.kind as 'TEACHER' | 'STAFF' | 'ADMIN', studentId: thread.studentId };
     });
-    if (this.notifier) {
-      void this.notifier.publish(
-        chatToStaffEvent({
-          orgId: ctx.orgId,
-          branchId: sent.message.branchId,
-          threadId: sent.message.threadId,
-          messageId: sent.message.id,
-          senderId: ctx.userId,
-          body: sent.message.body,
-          studentId: sent.studentId,
-          threadKind: sent.kind,
-        }),
-      );
-    }
-    return sent.message;
   }
 
   async markThreadRead(ctx: TenantContext, threadId: string) {
-    await this.redis.set(`read:${ctx.userId}:${threadId}`, new Date().toISOString(), 30 * 86400);
-    return { thread_id: threadId, read_at: new Date().toISOString() };
+    const readAt = await markThreadReadBy(this.redis, threadId, ctx.userId);
+    const thread = await this.prisma.withTenantContext(ctx, (tx) =>
+      tx.thread.findFirst({
+        where: { id: threadId, organizationId: ctx.orgId },
+        select: { branchId: true },
+      }),
+    );
+    if (thread) {
+      this.realtime.emit('chat.read', ctx.orgId, thread.branchId, {
+        thread_id: threadId,
+        user_id: ctx.userId,
+        read_at: readAt,
+      });
+    }
+    return { thread_id: threadId, read_at: readAt };
   }
 
   async deleteOwnMessage(ctx: TenantContext, messageId: string) {

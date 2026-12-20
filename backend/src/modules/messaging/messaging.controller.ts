@@ -9,6 +9,7 @@ import {
   Patch,
   Post,
   Put,
+  Query,
 } from '@nestjs/common';
 import { Tenant } from '../../common/decorators/tenant.decorator';
 import { Roles } from '../../common/guards/rbac.guard';
@@ -36,8 +37,18 @@ export class MessagingController {
   }
 
   @Get('messages/threads/:id/messages')
-  threadMessages(@Tenant() ctx: TenantContext, @Param('id') id: string) {
-    return this.messagingService.getThreadMessages(ctx, id);
+  threadMessages(
+    @Tenant() ctx: TenantContext,
+    @Param('id') id: string,
+    @Query('after') after?: string,
+  ) {
+    return this.messagingService.getThreadMessages(ctx, id, after);
+  }
+
+  @Post('messages/threads/:id/read')
+  @HttpCode(HttpStatus.OK)
+  markThreadRead(@Tenant() ctx: TenantContext, @Param('id') id: string) {
+    return this.messagingService.markThreadRead(ctx, id);
   }
 
   @Post('messages/threads')

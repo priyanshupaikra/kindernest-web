@@ -8,7 +8,15 @@ import { chatToFamilyEvent } from '../../common/notifications/chat-notifications
 import { NotificationClientService } from '../../common/notifications/notification-client.service';
 import { NotificationPublisherService } from '../../common/notifications/notification-publisher.service';
 import { PrismaService } from '../../prisma/prisma.service';
+import { RedisService } from '../../common/redis/redis.service';
 import { RealtimeService } from '../realtime/realtime.service';
+import {
+  abortSend,
+  beginSend,
+  finishSend,
+  markThreadReadBy,
+  peerReadAt,
+} from './chat-receipts';
 
 @Injectable()
 export class MessagingService {
@@ -18,6 +26,7 @@ export class MessagingService {
     private readonly realtime: RealtimeService,
     private readonly notificationClient: NotificationClientService,
     @Optional() private readonly notifier?: NotificationPublisherService,
+    @Optional() private readonly redis?: RedisService,
   ) {}
 
   private allowedKindsForRole(role: string): ThreadKind[] {
@@ -265,7 +274,7 @@ export class MessagingService {
     });
   }
 
-  async getThreadMessages(ctx: TenantContext, threadId: string) {
+  async getThreadMessages(ctx: TenantContext, threadId: string, after?: string) {
     return this.prisma.withTenantContext(ctx, async (tx) => {
       const thread = await tx.thread.findFirst({
         where: {
@@ -277,8 +286,15 @@ export class MessagingService {
         throw new ApiException(HttpStatus.NOT_FOUND, 'NOT_FOUND', 'Thread not found.');
       }
 
+      const afterDate = after ? new Date(after) : null;
       const messages = await tx.message.findMany({
-        where: { threadId, deletedAt: null },
+        where: {
+          threadId,
+          deletedAt: null,
+          ...(afterDate && !Number.isNaN(afterDate.getTime())
+            ? { createdAt: { gt: afterDate } }
+            : {}),
+        },
         orderBy: { createdAt: 'asc' },
       });
 
@@ -358,6 +374,7 @@ export class MessagingService {
       }
 
       return {
+        peer_read_at: this.redis ? await peerReadAt(this.redis, threadId, ctx.userId) : null,
         messages: messages.map((m) => {
           const info = senderMap.get(m.senderId);
           return {
@@ -396,9 +413,82 @@ export class MessagingService {
   async sendMessage(
     ctx: TenantContext,
     threadId: string,
+    input: { topic: string; body: string; is_urgent: boolean; client_msg_id?: string },
+  ) {
+    // Idempotent retry: same client_msg_id => return the message created the first time.
+    if (input.client_msg_id && this.redis) {
+      const existingId = await beginSend(this.redis, ctx.userId, input.client_msg_id);
+      if (existingId) {
+        const existing = await this.prisma.withTenantContext(ctx, (tx) =>
+          tx.message.findFirst({ where: { id: existingId, organizationId: ctx.orgId, threadId } }),
+        );
+        if (existing) return { ...existing, delivery_status: 'DELIVERED' };
+      }
+    }
+    let sent;
+    try {
+      sent = await this.sendMessageTx(ctx, threadId, input);
+    } catch (err) {
+      if (input.client_msg_id && this.redis) await abortSend(this.redis, ctx.userId, input.client_msg_id);
+      throw err;
+    }
+    if (input.client_msg_id && this.redis) {
+      await finishSend(this.redis, ctx.userId, input.client_msg_id, sent.id);
+    }
+    const { _notify, ...response } = sent;
+    // Emit only AFTER the transaction committed, so a client that refetches on this
+    // event is guaranteed to see the new row.
+    this.realtime.emit('chat.message', ctx.orgId, response.branchId, {
+      thread_id: response.threadId,
+      message_id: response.id,
+      sender_id: ctx.userId,
+      created_at: response.createdAt.toISOString(),
+      deferred_by_quiet_hours: response.delivery_status === 'QUEUED_FOR_MORNING',
+    });
+    if (this.notifier) {
+      const event = chatToFamilyEvent({
+        orgId: ctx.orgId,
+        branchId: response.branchId,
+        threadId: response.threadId,
+        messageId: response.id,
+        senderId: ctx.userId,
+        body: response.body,
+        isUrgent: response.isUrgent,
+        studentId: _notify.studentId,
+        threadKind: _notify.kind,
+      });
+      if (event) void this.notifier.publish(event);
+    }
+    return response;
+  }
+
+  async markThreadRead(ctx: TenantContext, threadId: string) {
+    const thread = await this.prisma.withTenantContext(ctx, (tx) =>
+      tx.thread.findFirst({
+        where: { id: threadId, ...this.threadAccessWhere(ctx) },
+        select: { id: true, branchId: true },
+      }),
+    );
+    if (!thread) {
+      throw new ApiException(HttpStatus.NOT_FOUND, 'NOT_FOUND', 'Thread not found.');
+    }
+    const readAt = this.redis
+      ? await markThreadReadBy(this.redis, threadId, ctx.userId)
+      : new Date().toISOString();
+    this.realtime.emit('chat.read', ctx.orgId, thread.branchId, {
+      thread_id: threadId,
+      user_id: ctx.userId,
+      read_at: readAt,
+    });
+    return { thread_id: threadId, read_at: readAt };
+  }
+
+  private async sendMessageTx(
+    ctx: TenantContext,
+    threadId: string,
     input: { topic: string; body: string; is_urgent: boolean },
   ) {
-    const sent = await this.prisma.withTenantContext(ctx, async (tx) => {
+    return this.prisma.withTenantContext(ctx, async (tx) => {
       const thread = await tx.thread.findFirst({
         where: { id: threadId, organizationId: ctx.orgId },
       });
@@ -426,12 +516,6 @@ export class MessagingService {
         },
       });
 
-      this.realtime.emit('chat.message', ctx.orgId, thread.branchId, {
-        thread_id: thread.id,
-        message_id: message.id,
-        deferred_by_quiet_hours: inQuietHours,
-      });
-
       return {
         ...message,
         delivery_status: inQuietHours ? 'QUEUED_FOR_MORNING' : 'DELIVERED',
@@ -441,22 +525,6 @@ export class MessagingService {
         },
       };
     });
-    const { _notify, ...response } = sent;
-    if (this.notifier) {
-      const event = chatToFamilyEvent({
-        orgId: ctx.orgId,
-        branchId: response.branchId,
-        threadId: response.threadId,
-        messageId: response.id,
-        senderId: ctx.userId,
-        body: response.body,
-        isUrgent: response.isUrgent,
-        studentId: _notify.studentId,
-        threadKind: _notify.kind,
-      });
-      if (event) void this.notifier.publish(event);
-    }
-    return response;
   }
 
   async deleteMessage(ctx: TenantContext, messageId: string) {

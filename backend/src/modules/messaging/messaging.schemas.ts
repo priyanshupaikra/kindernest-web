@@ -10,6 +10,7 @@ export const SendMessageSchema = z.object({
   topic: z.string().default('General'),
   body: z.string().min(1),
   is_urgent: z.boolean().default(false),
+  client_msg_id: z.string().uuid().optional(),
 });
 
 export const AnnouncementSchema = z.object({
