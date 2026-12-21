@@ -46,6 +46,7 @@ export class ApiExceptionFilter implements ExceptionFilter {
         };
       }
     } else {
+      console.error('[ApiExceptionFilter 500]', exception);
       const message =
         exception instanceof Error ? exception.message : 'Internal server error';
       payload = {

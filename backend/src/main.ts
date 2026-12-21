@@ -2,7 +2,7 @@ import { NestFactory } from '@nestjs/core';
 import { FastifyAdapter, NestFastifyApplication } from '@nestjs/platform-fastify';
 import { AppModule } from './app.module';
 import { ApiExceptionFilter } from './common/filters/api-exception.filter';
-import { RealtimeService } from './modules/realtime/realtime.module';
+import { RealtimeService, TcpGatewayService } from './modules/realtime/realtime.module';
 
 async function bootstrap() {
   // Ensure Prisma BigInt fields serialize cleanly to JSON numbers
@@ -62,6 +62,7 @@ async function bootstrap() {
   const port = Number(process.env.PORT ?? 3000);
   await app.listen(port, '0.0.0.0');
   app.get(RealtimeService).attachServer(app.getHttpServer());
+  await app.get(TcpGatewayService).start();
 }
 
 bootstrap();

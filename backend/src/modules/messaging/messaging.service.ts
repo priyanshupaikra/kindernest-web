@@ -78,6 +78,12 @@ export class MessagingService {
           {
             kind: { in: [ThreadKind.TEACHER, ThreadKind.STAFF] },
             ...(studentIds ? { studentId: { in: studentIds } } : {}),
+            AND: [{ OR: [{ familyId: null }, { familyId: ctx.userId }] }],
+          },
+          {
+            kind: ThreadKind.STAFF,
+            studentId: null,
+            OR: [{ familyId: ctx.userId }, { roomId: ctx.userId }],
           },
           { kind: ThreadKind.CLASS, ...(rooms ? { roomId: { in: rooms } } : {}) },
           { kind: ThreadKind.ADMIN, studentId: null, familyId: ctx.userId },
@@ -116,25 +122,24 @@ export class MessagingService {
             take: 1,
           },
           guardianships: {
-            include: {
+            select: {
+              relation: true,
               guardian: { select: { fullName: true } },
             },
           },
         },
       });
 
-      const staffMembers = isAdminView
-        ? await tx.membership.findMany({
-            where: {
-              organizationId: ctx.orgId,
-              ...(ctx.branchId ? { branchId: ctx.branchId } : {}),
-              role: { in: ['TEACHER', 'STAFF'] },
-            },
-            include: {
-              user: { select: { id: true, fullName: true, email: true } },
-            },
-          })
-        : [];
+      const staffMembers = await tx.membership.findMany({
+        where: {
+          organizationId: ctx.orgId,
+          ...(ctx.branchId ? { branchId: ctx.branchId } : {}),
+          role: { in: ['TEACHER', 'STAFF'] },
+        },
+        include: {
+          user: { select: { id: true, fullName: true, email: true } },
+        },
+      });
 
       const uniqueStaff = new Map<
         string,
@@ -166,6 +171,8 @@ export class MessagingService {
         orderBy: { createdAt: 'desc' },
       });
 
+      const toCreate: Prisma.ThreadCreateManyInput[] = [];
+
       // Ensure each active student has the threads this role takes part in:
       // admin -> parent<->admin (1:1) and parent<->teacher (admin can see + reply);
       // teacher -> parent<->teacher only.
@@ -181,13 +188,11 @@ export class MessagingService {
               : t.kind === kind;
           });
           if (!hasThread) {
-            await tx.thread.create({
-              data: {
-                organizationId: ctx.orgId,
-                branchId: st.branchId,
-                kind,
-                studentId: st.id,
-              },
+            toCreate.push({
+              organizationId: ctx.orgId,
+              branchId: st.branchId,
+              kind,
+              studentId: st.id,
             });
           }
         }
@@ -207,13 +212,11 @@ export class MessagingService {
           (t) => t.kind === ThreadKind.CLASS && t.roomId === room.id,
         );
         if (!hasClassThread) {
-          await tx.thread.create({
-            data: {
-              organizationId: ctx.orgId,
-              branchId: room.branchId,
-              kind: ThreadKind.CLASS,
-              roomId: room.id,
-            },
+          toCreate.push({
+            organizationId: ctx.orgId,
+            branchId: room.branchId,
+            kind: ThreadKind.CLASS,
+            roomId: room.id,
           });
         }
       }
@@ -222,55 +225,80 @@ export class MessagingService {
       // Admin view: ensure each active teacher/staff member has a direct Admin <-> Staff thread
       if (isAdminView) {
         for (const staff of uniqueStaff.values()) {
-          const targetBranchId = staff.branchId ?? ctx.branchId;
+          const targetBranchId = staff.branchId ?? ctx.branchId ?? rooms[0]?.branchId;
           if (!targetBranchId) continue;
           const hasStaffThread = threads.some(
             (t) => t.kind === ThreadKind.ADMIN && t.studentId === null && t.familyId === staff.userId,
           );
           if (!hasStaffThread) {
-            await tx.thread.create({
-              data: {
-                organizationId: ctx.orgId,
-                branchId: targetBranchId,
-                kind: ThreadKind.ADMIN,
-                studentId: null,
-                familyId: staff.userId,
-              },
+            toCreate.push({
+              organizationId: ctx.orgId,
+              branchId: targetBranchId,
+              kind: ThreadKind.ADMIN,
+              studentId: null,
+              familyId: staff.userId,
             });
           }
         }
-      } else if (ctx.branchId) {
+      } else {
         // Teacher/Staff view: ensure this user has a direct thread with School Admin
-        const hasAdminThread = threads.some(
-          (t) => t.kind === ThreadKind.ADMIN && t.studentId === null && t.familyId === ctx.userId,
-        );
-        if (!hasAdminThread) {
-          await tx.thread.create({
-            data: {
+        // AND a 1:1 peer thread with every other teacher/staff in the branch.
+        const targetBranchId = ctx.branchId ?? rooms[0]?.branchId;
+        if (targetBranchId) {
+          const hasAdminThread = threads.some(
+            (t) => t.kind === ThreadKind.ADMIN && t.studentId === null && t.familyId === ctx.userId,
+          );
+          if (!hasAdminThread) {
+            toCreate.push({
               organizationId: ctx.orgId,
-              branchId: ctx.branchId,
+              branchId: targetBranchId,
               kind: ThreadKind.ADMIN,
               studentId: null,
               familyId: ctx.userId,
-            },
-          });
+            });
+          }
+        }
+        for (const peer of uniqueStaff.values()) {
+          const pairBranchId = peer.branchId ?? targetBranchId;
+          if (!pairBranchId) continue;
+          const [u1, u2] = [ctx.userId, peer.userId].sort();
+          const hasPeerThread = threads.some(
+            (t) =>
+              t.kind === ThreadKind.STAFF &&
+              t.studentId === null &&
+              t.familyId === u1 &&
+              t.roomId === u2,
+          );
+          if (!hasPeerThread) {
+            toCreate.push({
+              organizationId: ctx.orgId,
+              branchId: pairBranchId,
+              kind: ThreadKind.STAFF,
+              studentId: null,
+              familyId: u1,
+              roomId: u2,
+            });
+          }
         }
       }
 
-      threads = await tx.thread.findMany({
-        where: {
-          ...access,
-          ...(ctx.branchId ? { branchId: ctx.branchId } : {}),
-        },
-        include: {
-          messages: {
-            where: { deletedAt: null },
-            orderBy: { createdAt: 'desc' },
-            take: 20,
+      if (toCreate.length > 0) {
+        await tx.thread.createMany({ data: toCreate });
+        threads = await tx.thread.findMany({
+          where: {
+            ...access,
+            ...(ctx.branchId ? { branchId: ctx.branchId } : {}),
           },
-        },
-        orderBy: { createdAt: 'desc' },
-      });
+          include: {
+            messages: {
+              where: { deletedAt: null },
+              orderBy: { createdAt: 'desc' },
+              take: 20,
+            },
+          },
+          orderBy: { createdAt: 'desc' },
+        });
+      }
 
       const studentMap = new Map(
         students.map((s) => [
@@ -279,9 +307,13 @@ export class MessagingService {
             name: `${s.firstName} ${s.lastName}`.trim(),
             roomName: s.roomAssignments[0]?.room?.name ?? null,
             guardianNames: s.guardianships
-              .map((g) => g.guardian?.fullName)
+              .map((g) => {
+                const name = g.guardian?.fullName?.trim();
+                if (!name) return null;
+                return g.relation ? `${name} (${g.relation})` : name;
+              })
               .filter(Boolean)
-              .join(', '),
+              .join(' & '),
           },
         ]),
       );
@@ -297,6 +329,10 @@ export class MessagingService {
 
           if (t.studentId) {
             const info = studentMap.get(t.studentId);
+            const teacherName =
+              t.kind !== ThreadKind.ADMIN && t.familyId
+                ? uniqueStaff.get(t.familyId)?.name ?? null
+                : null;
             return {
               ...t,
               messages: latestMsg ? [latestMsg] : [],
@@ -304,6 +340,7 @@ export class MessagingService {
               student_name: info?.name ?? null,
               room_name: info?.roomName ?? null,
               guardian_names: info?.guardianNames || null,
+              teacher_name: teacherName,
               last_message_at: latestMsg?.createdAt ?? t.createdAt,
               unread_count: latestMsg ? unreadCount : 0,
             };
@@ -324,7 +361,7 @@ export class MessagingService {
             };
           }
 
-          if (isAdminView && t.familyId) {
+          if (isAdminView && t.kind === ThreadKind.ADMIN && t.familyId) {
             const staff = uniqueStaff.get(t.familyId);
             if (!staff) return null;
             const roleLabel = staff.role === 'TEACHER' ? 'Teacher' : 'Staff';
@@ -335,6 +372,22 @@ export class MessagingService {
               student_name: staff.name,
               room_name: roleLabel,
               guardian_names: staff.email,
+              last_message_at: latestMsg?.createdAt ?? t.createdAt,
+              unread_count: latestMsg ? unreadCount : 0,
+            };
+          }
+
+          if (!isAdminView && t.kind === ThreadKind.STAFF && t.studentId === null) {
+            const peerId = t.familyId === ctx.userId ? t.roomId : t.familyId;
+            const peer = peerId ? uniqueStaff.get(peerId) : undefined;
+            if (!peer) return null;
+            return {
+              ...t,
+              messages: latestMsg ? [latestMsg] : [],
+              recipient_type: 'PEER' as const,
+              student_name: peer.name,
+              room_name: peer.role === 'TEACHER' ? 'Teacher' : 'Staff',
+              guardian_names: peer.email,
               last_message_at: latestMsg?.createdAt ?? t.createdAt,
               unread_count: latestMsg ? unreadCount : 0,
             };
@@ -362,8 +415,27 @@ export class MessagingService {
           new Date(b.last_message_at).getTime() - new Date(a.last_message_at).getTime(),
       );
 
+      // Deduplicate by logical participant key (e.g. if concurrent requests created two rows),
+      // keeping the thread with messages / latest activity.
+      const deduped = new Map<string, (typeof mapped)[number]>();
+      for (const t of mapped) {
+        const key = t.studentId
+          ? `ST:${t.kind}:${t.studentId}:${t.familyId ?? ''}`
+          : t.recipient_type === 'STAFF'
+            ? `STAFF:${t.familyId}`
+            : t.recipient_type === 'PEER'
+              ? `PEER:${t.familyId}:${t.roomId}`
+              : t.recipient_type === 'CLASS'
+                ? `CLASS:${t.roomId}`
+                : `ADMIN:${t.familyId}`;
+        const existing = deduped.get(key);
+        if (!existing || (existing.messages.length === 0 && t.messages.length > 0)) {
+          deduped.set(key, t);
+        }
+      }
+
       return {
-        threads: mapped,
+        threads: Array.from(deduped.values()),
       };
     });
   }

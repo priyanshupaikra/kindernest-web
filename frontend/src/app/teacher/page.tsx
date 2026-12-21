@@ -33,8 +33,8 @@ export default function TeacherPortalPage() {
   const [activeRoom, setActiveRoom] = useState('');
   const [activeRoomId, setActiveRoomId] = useState<string | null>(null);
   const [teacherView, setTeacherView] = useState<'home' | 'classes' | 'roster' | 'media' | 'chats'>('home');
-  const [teacherChatTab, setTeacherChatTab] = useState<'parent' | 'admin'>('parent');
-  const openChat = (tab: 'parent' | 'admin') => {
+  const [teacherChatTab, setTeacherChatTab] = useState<'parent' | 'admin' | 'teachers'>('parent');
+  const openChat = (tab: 'parent' | 'admin' | 'teachers') => {
     setTeacherChatTab(tab);
     setTeacherView('chats');
   };
@@ -639,18 +639,11 @@ export default function TeacherPortalPage() {
           onClick: () => setTeacherView('media'),
         },
         {
-          id: 'chat-parent',
-          label: 'Chat · Parent',
-          icon: 'family_restroom',
-          active: teacherView === 'chats' && teacherChatTab === 'parent',
-          onClick: () => openChat('parent'),
-        },
-        {
-          id: 'chat-admin',
-          label: 'Chat · Admin',
-          icon: 'admin_panel_settings',
-          active: teacherView === 'chats' && teacherChatTab === 'admin',
-          onClick: () => openChat('admin'),
+          id: 'messaging',
+          label: 'Messages',
+          icon: 'forum',
+          active: teacherView === 'chats',
+          onClick: () => openChat(teacherChatTab),
         },
       ]}
       rightTitle="Quick Actions"
@@ -758,49 +751,21 @@ export default function TeacherPortalPage() {
               </span>
               <Icon name="chevron_right" size={18} />
             </button>
-            <div className="mt-2">
-              <button
-                type="button"
-                onClick={() => openChat(teacherChatTab)}
-                className={`flex w-full items-center justify-between rounded-2xl px-3.5 py-2.5 text-left text-sm transition ${
-                  teacherView === 'chats' ? 'font-medium text-gemini-text' : 'hover:bg-gemini-hover'
-                }`}
-              >
-                <span className="flex items-center gap-2">
-                  <Icon name="forum" size={18} />
-                  <span>Chat</span>
-                </span>
-                <Icon name={teacherView === 'chats' ? 'expand_less' : 'expand_more'} size={18} />
-              </button>
-              {teacherView === 'chats' && (
-                <div className="mt-1 space-y-1 pl-5">
-              <button
-                type="button"
-                onClick={() => openChat('parent')}
-                className={`flex w-full items-center gap-2 rounded-2xl px-3.5 py-2 text-left text-sm transition ${
-                  teacherView === 'chats' && teacherChatTab === 'parent'
-                    ? 'bg-gemini-pill text-gemini-pillText font-medium'
-                    : 'hover:bg-gemini-hover'
-                }`}
-              >
-                <Icon name="family_restroom" size={16} />
-                <span>Parent</span>
-              </button>
-              <button
-                type="button"
-                onClick={() => openChat('admin')}
-                className={`flex w-full items-center gap-2 rounded-2xl px-3.5 py-2 text-left text-sm transition ${
-                  teacherView === 'chats' && teacherChatTab === 'admin'
-                    ? 'bg-gemini-pill text-gemini-pillText font-medium'
-                    : 'hover:bg-gemini-hover'
-                }`}
-              >
-                <Icon name="admin_panel_settings" size={16} />
-                <span>Admin</span>
-              </button>
-                </div>
-              )}
-            </div>
+            <button
+              type="button"
+              onClick={() => openChat(teacherChatTab)}
+              className={`mt-2 flex w-full items-center justify-between rounded-2xl px-3.5 py-2.5 text-left text-sm transition ${
+                teacherView === 'chats'
+                  ? 'bg-gemini-pill text-gemini-pillText font-medium'
+                  : 'hover:bg-gemini-hover'
+              }`}
+            >
+              <span className="flex items-center gap-2">
+                <Icon name="forum" size={18} />
+                <span>Messages</span>
+              </span>
+              <Icon name="chevron_right" size={18} />
+            </button>
           </div>
         </div>
       }
@@ -1138,11 +1103,59 @@ export default function TeacherPortalPage() {
           }}
         />
       ) : teacherView === 'chats' ? (
-        <StaffChatInbox
-          mode="TEACHER"
-          channel={teacherChatTab === 'admin' ? 'TEACHER_ADMIN' : 'TEACHER_PARENT'}
-          searchQuery={search}
-        />
+        <div className="flex h-full min-h-0 flex-1 flex-col">
+          <div className="px-6 pt-5 pb-3">
+            <h1 className="google-sans-flex text-2xl font-bold text-gemini-text">Messages</h1>
+            <div className="mt-3 inline-flex rounded-full bg-gemini-surface p-1">
+              <button
+                type="button"
+                onClick={() => setTeacherChatTab('parent')}
+                className={`rounded-full px-4 py-1.5 text-xs font-semibold transition ${
+                  teacherChatTab === 'parent'
+                    ? 'bg-gemini-pill text-gemini-pillText shadow-sm'
+                    : 'text-gemini-muted hover:text-gemini-text'
+                }`}
+              >
+                Parent + Admin
+              </button>
+              <button
+                type="button"
+                onClick={() => setTeacherChatTab('admin')}
+                className={`rounded-full px-4 py-1.5 text-xs font-semibold transition ${
+                  teacherChatTab === 'admin'
+                    ? 'bg-gemini-pill text-gemini-pillText shadow-sm'
+                    : 'text-gemini-muted hover:text-gemini-text'
+                }`}
+              >
+                Admin
+              </button>
+              <button
+                type="button"
+                onClick={() => setTeacherChatTab('teachers')}
+                className={`rounded-full px-4 py-1.5 text-xs font-semibold transition ${
+                  teacherChatTab === 'teachers'
+                    ? 'bg-gemini-pill text-gemini-pillText shadow-sm'
+                    : 'text-gemini-muted hover:text-gemini-text'
+                }`}
+              >
+                Teachers
+              </button>
+            </div>
+          </div>
+          <div className="flex min-h-0 flex-1 overflow-hidden border-t border-gemini-border">
+            <StaffChatInbox
+              mode="TEACHER"
+              channel={
+                teacherChatTab === 'admin'
+                  ? 'TEACHER_ADMIN'
+                  : teacherChatTab === 'teachers'
+                    ? 'TEACHER_PEER'
+                    : 'TEACHER_PARENT'
+              }
+              searchQuery={search}
+            />
+          </div>
+        </div>
       ) : (
       <>
       <div className="flex h-full min-h-[500px] flex-1 flex-col overflow-hidden">

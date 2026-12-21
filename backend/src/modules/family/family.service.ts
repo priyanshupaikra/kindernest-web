@@ -1220,10 +1220,32 @@ export class FamilyService {
       // Class group chats: one per room that one of my children is currently in.
       const myRooms = await tx.roomAssignment.findMany({
         where: { studentId: { in: studentIds }, assignedTo: null },
-        select: { roomId: true, room: { select: { id: true, name: true, branchId: true } } },
+        select: { studentId: true, roomId: true, room: { select: { id: true, name: true, branchId: true } } },
       });
       const roomById = new Map(myRooms.map((r) => [r.room.id, r.room]));
       const roomIds = Array.from(roomById.keys());
+      const studentRoomIds = new Map<string, Set<string>>();
+      for (const r of myRooms) {
+        const set = studentRoomIds.get(r.studentId) ?? new Set<string>();
+        set.add(r.roomId);
+        studentRoomIds.set(r.studentId, set);
+      }
+
+      const branchIds = Array.from(new Set(students.map((s) => s.branchId)));
+      const staffMembers = await tx.membership.findMany({
+        where: {
+          organizationId: ctx.orgId,
+          branchId: { in: branchIds },
+          role: 'TEACHER',
+        },
+        include: { user: { select: { id: true, fullName: true } } },
+      });
+      const teacherNameById = new Map<string, string>();
+      for (const m of staffMembers) {
+        if (!teacherNameById.has(m.userId)) {
+          teacherNameById.set(m.userId, m.user.fullName);
+        }
+      }
 
       let threads = await tx.thread.findMany({
         where: {
@@ -1235,23 +1257,69 @@ export class FamilyService {
         },
       });
 
-      // Ensure each linked student has both an ADMIN thread and a TEACHER thread shared by all guardians
+      const allowedTeacherIdsByStudent = new Map<string, Set<string>>();
+
+      // Ensure each linked student has:
+      //  1) an ADMIN thread (private 1:1 with School Admin)
+      //  2) a TEACHER thread per assigned teacher of the student's room (Parent + Teacher + Admin)
       for (const st of students) {
-        for (const kind of ['ADMIN', 'TEACHER'] as const) {
-          const exists = threads.some(
+        const hasAdmin = threads.some((t) => t.studentId === st.id && t.kind === 'ADMIN');
+        if (!hasAdmin) {
+          await tx.thread.create({
+            data: {
+              organizationId: ctx.orgId,
+              branchId: st.branchId,
+              kind: 'ADMIN',
+              studentId: st.id,
+            },
+          });
+        }
+
+        const stRooms = studentRoomIds.get(st.id) ?? new Set<string>();
+        const branchTeachers = staffMembers.filter((m) => m.branchId === st.branchId);
+        const roomTeachers = branchTeachers.filter((m) =>
+          m.assignedRoomIds.some((rid) => stRooms.has(rid)),
+        );
+        const targetTeachers = roomTeachers.length > 0 ? roomTeachers : branchTeachers;
+        const uniqueTeacherIds = Array.from(new Set(targetTeachers.map((m) => m.userId)));
+        allowedTeacherIdsByStudent.set(st.id, new Set(uniqueTeacherIds));
+
+        if (uniqueTeacherIds.length === 0) {
+          const hasFallback = threads.some(
             (t) =>
               t.studentId === st.id &&
-              (kind === 'ADMIN' ? t.kind === 'ADMIN' : t.kind === 'TEACHER' || t.kind === 'STAFF'),
+              (t.kind === 'TEACHER' || t.kind === 'STAFF') &&
+              t.familyId === null,
           );
-          if (!exists) {
+          if (!hasFallback) {
             await tx.thread.create({
               data: {
                 organizationId: ctx.orgId,
                 branchId: st.branchId,
-                kind,
+                kind: 'TEACHER',
                 studentId: st.id,
               },
             });
+          }
+        } else {
+          for (const teacherUserId of uniqueTeacherIds) {
+            const exists = threads.some(
+              (t) =>
+                t.studentId === st.id &&
+                (t.kind === 'TEACHER' || t.kind === 'STAFF') &&
+                t.familyId === teacherUserId,
+            );
+            if (!exists) {
+              await tx.thread.create({
+                data: {
+                  organizationId: ctx.orgId,
+                  branchId: st.branchId,
+                  kind: 'TEACHER',
+                  studentId: st.id,
+                  familyId: teacherUserId,
+                },
+              });
+            }
           }
         }
       }
@@ -1281,12 +1349,29 @@ export class FamilyService {
       });
 
       const studentNameMap = new Map(students.map((s) => [s.id, `${s.firstName} ${s.lastName}`.trim()]));
+      const hasNamedTeacherForStudent = new Set(
+        threads
+          .filter((t) => (t.kind === 'TEACHER' || t.kind === 'STAFF') && t.familyId !== null && t.studentId)
+          .map((t) => t.studentId!),
+      );
       return {
-        threads: threads.map((t) => ({
-          ...t,
-          student_name: t.studentId ? studentNameMap.get(t.studentId) ?? null : null,
-          room_name: t.roomId ? roomById.get(t.roomId)?.name ?? null : null,
-        })),
+        threads: threads
+          .filter((t) => {
+            if (t.kind !== 'TEACHER' && t.kind !== 'STAFF') return true;
+            if (!t.studentId) return true;
+            if (t.familyId === null) return !hasNamedTeacherForStudent.has(t.studentId);
+            const allowed = allowedTeacherIdsByStudent.get(t.studentId);
+            return allowed ? allowed.has(t.familyId) : true;
+          })
+          .map((t) => ({
+            ...t,
+            student_name: t.studentId ? studentNameMap.get(t.studentId) ?? null : null,
+            room_name: t.roomId ? roomById.get(t.roomId)?.name ?? null : null,
+            teacher_id: t.familyId ?? null,
+            teacher_name: t.familyId
+              ? teacherNameById.get(t.familyId) ?? 'Class Teacher'
+              : null,
+          })),
       };
     });
   }

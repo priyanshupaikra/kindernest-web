@@ -33,6 +33,7 @@ export default function FamilyPortalPage() {
   const [checkinPin, setCheckinPin] = useState<string | null>(null);
   const [toast, setToast] = useState<string | null>(null);
   const [activeChannel, setActiveChannel] = useState<'ADMIN' | 'TEACHER_STAFF' | 'CLASS'>('TEACHER_STAFF');
+  const [activeTeacherThreadId, setActiveTeacherThreadId] = useState<string | null>(null);
   const [feedFilter, setFeedFilter] = useState<'ALL' | 'PHOTOS' | 'VIDEOS'>('ALL');
   const [chatInput, setChatInput] = useState('');
   const [chatPhotoDraft, setChatPhotoDraft] = useState<string | null>(null);
@@ -139,10 +140,11 @@ export default function FamilyPortalPage() {
           studentId?: string | null;
           student_name?: string | null;
           room_name?: string | null;
+          teacher_id?: string | null;
+          teacher_name?: string | null;
           messages?: Array<{ body: string; createdAt: string }>;
         }>;
       }>('/family/threads', { roleOverride: 'PARENT' }),
-    refetchInterval: tab === 'chat' ? 20000 : false,
     retry: 2,
   });
 
@@ -209,7 +211,10 @@ export default function FamilyPortalPage() {
     list.find(threadMatchesChannel) ??
     null;
 
-  const activeThread = findChannelThread(threadsList);
+  const activeThread =
+    (activeChannel === 'TEACHER_STAFF' && activeTeacherThreadId
+      ? threadsList.find((t) => t.id === activeTeacherThreadId && threadMatchesChannel(t))
+      : null) ?? findChannelThread(threadsList);
 
   const messagesQuery = useQuery({
     queryKey: ['family-thread-messages', activeThread?.id],
@@ -1525,9 +1530,11 @@ export default function FamilyPortalPage() {
       {tab === 'chat' && (() => {
         const liveMessages = messagesQuery.data?.messages;
         const displayedMessages = liveMessages ?? chatMessages;
-        const adminThread = threadsList.find((t) => t.kind === 'ADMIN');
-        const teacherThread = threadsList.find((t) => t.kind === 'TEACHER' || t.kind === 'STAFF');
-        const classThread = threadsList.find((t) => t.kind === 'CLASS');
+        const teacherThreads = threadsList.filter(
+          (t) =>
+            (t.kind === 'TEACHER' || t.kind === 'STAFF') &&
+            (!primaryChild?.student_id || !t.studentId || t.studentId === primaryChild.student_id),
+        );
         const formatTime = (iso?: string) => {
           if (!iso) return 'Just now';
           const d = new Date(iso);
@@ -1537,127 +1544,93 @@ export default function FamilyPortalPage() {
         };
 
         return (
-        <div className="flex h-full min-h-[500px] flex-1 flex-col overflow-hidden bg-gemini-elevated sm:flex-row">
-          {/* Left WhatsApp-style Conversation List */}
-          <div className="flex w-full shrink-0 flex-col border-b border-gemini-border bg-gemini-surfaceAlt sm:w-72 sm:border-b-0 sm:border-r">
-            <div className="flex h-16 shrink-0 items-center border-b border-gemini-border px-4">
-              <h1 className="google-sans-flex text-lg font-bold text-gemini-text">Chats</h1>
-            </div>
-
-            <div className="flex-1 space-y-1 overflow-y-auto p-2">
-              <button
-                type="button"
-                onClick={() => setActiveChannel('ADMIN')}
-                className={`flex w-full items-center gap-3 rounded-2xl px-3 py-3 text-left transition ${
-                  activeChannel === 'ADMIN'
-                    ? 'bg-gemini-pill text-gemini-pillText shadow-sm'
-                    : 'hover:bg-gemini-hover text-gemini-text'
-                }`}
-              >
-                <div
-                  className={`flex h-10 w-10 shrink-0 items-center justify-center rounded-full ${
-                    activeChannel === 'ADMIN'
-                      ? 'bg-white/20 text-white'
-                      : 'bg-purple-500/15 text-purple-600 dark:text-purple-300'
-                  }`}
-                >
-                  <Icon name="admin_panel_settings" size={20} />
-                </div>
-                <div className="min-w-0 flex-1">
-                  <div className="flex items-center justify-between">
-                    <span className="truncate text-sm font-semibold">School Admin</span>
-                  </div>
-                  <p
-                    className={`truncate text-xs ${
-                      activeChannel === 'ADMIN' ? 'text-white/80' : 'text-gemini-muted'
-                    }`}
-                  >
-                    {adminThread?.messages?.[0]?.body
-                      ? adminThread.messages[0].body.startsWith('[PHOTO:')
-                        ? '📷 Photo'
-                        : adminThread.messages[0].body
-                      : 'Office & fee support'}
-                  </p>
-                </div>
-              </button>
-
+        <div className="flex h-full min-h-[500px] flex-1 flex-col overflow-hidden bg-gemini-elevated">
+          {/* Messaging Header + Pill Toggle (matching Admin & Teacher) */}
+          <div className="px-6 pt-5 pb-3 border-b border-gemini-border">
+            <h1 className="google-sans-flex text-2xl font-bold text-gemini-text">Messaging</h1>
+            <div className="mt-3 inline-flex rounded-full bg-gemini-surface p-1">
               <button
                 type="button"
                 onClick={() => setActiveChannel('TEACHER_STAFF')}
-                className={`flex w-full items-center gap-3 rounded-2xl px-3 py-3 text-left transition ${
+                className={`rounded-full px-4 py-1.5 text-xs font-semibold transition ${
                   activeChannel === 'TEACHER_STAFF'
                     ? 'bg-gemini-pill text-gemini-pillText shadow-sm'
-                    : 'hover:bg-gemini-hover text-gemini-text'
+                    : 'text-gemini-muted hover:text-gemini-text'
                 }`}
               >
-                <div
-                  className={`flex h-10 w-10 shrink-0 items-center justify-center rounded-full ${
-                    activeChannel === 'TEACHER_STAFF'
-                      ? 'bg-white/20 text-white'
-                      : 'bg-emerald-500/15 text-emerald-600 dark:text-emerald-300'
-                  }`}
-                >
-                  <Icon name="school" size={20} />
-                </div>
-                <div className="min-w-0 flex-1">
-                  <div className="flex items-center justify-between">
-                    <span className="truncate text-sm font-semibold">Class Teacher</span>
-                  </div>
-                  <p
-                    className={`truncate text-xs ${
-                      activeChannel === 'TEACHER_STAFF' ? 'text-white/80' : 'text-gemini-muted'
-                    }`}
-                  >
-                    {teacherThread?.messages?.[0]?.body
-                      ? teacherThread.messages[0].body.startsWith('[PHOTO:')
-                        ? '📷 Photo'
-                        : teacherThread.messages[0].body
-                      : 'Classroom updates & care'}
-                  </p>
-                </div>
+                Teacher
               </button>
-
               <button
                 type="button"
-                onClick={() => setActiveChannel('CLASS')}
-                className={`flex w-full items-center gap-3 rounded-2xl px-3 py-3 text-left transition ${
-                  activeChannel === 'CLASS'
+                onClick={() => setActiveChannel('ADMIN')}
+                className={`rounded-full px-4 py-1.5 text-xs font-semibold transition ${
+                  activeChannel === 'ADMIN'
                     ? 'bg-gemini-pill text-gemini-pillText shadow-sm'
-                    : 'hover:bg-gemini-hover text-gemini-text'
+                    : 'text-gemini-muted hover:text-gemini-text'
                 }`}
               >
-                <div
-                  className={`flex h-10 w-10 shrink-0 items-center justify-center rounded-full ${
-                    activeChannel === 'CLASS'
-                      ? 'bg-white/20 text-white'
-                      : 'bg-sky-500/15 text-sky-600 dark:text-sky-300'
-                  }`}
-                >
-                  <Icon name="groups" size={20} />
-                </div>
-                <div className="min-w-0 flex-1">
-                  <div className="flex items-center justify-between">
-                    <span className="truncate text-sm font-semibold">
-                      {classThread?.room_name ? `${classThread.room_name} · Class Group` : 'Class Group'}
-                    </span>
-                  </div>
-                  <p
-                    className={`truncate text-xs ${
-                      activeChannel === 'CLASS' ? 'text-white/80' : 'text-gemini-muted'
-                    }`}
-                  >
-                    {classThread?.messages?.[0]?.body
-                      ? classThread.messages[0].body.startsWith('[PHOTO:')
-                        ? '📷 Photo'
-                        : classThread.messages[0].body
-                      : 'All parents, teachers & admin'}
-                  </p>
-                </div>
+                School Admin
               </button>
             </div>
           </div>
 
-          {/* Right Active WhatsApp-style Chat Pane */}
+          <div className="flex min-h-0 flex-1 flex-col sm:flex-row">
+            {activeChannel === 'TEACHER_STAFF' && (
+              <div className="flex w-full shrink-0 flex-col border-b border-gemini-border bg-gemini-surfaceAlt sm:w-64 sm:border-b-0 sm:border-r">
+                <div className="flex-1 space-y-1 overflow-y-auto p-2">
+                  {teacherThreads.length === 0 ? (
+                    <div className="p-4 text-center text-xs text-gemini-muted">
+                      {threadsQuery.isLoading ? 'Loading teachers...' : 'No teachers assigned yet.'}
+                    </div>
+                  ) : (
+                    teacherThreads.map((t) => {
+                      const selected = activeThread?.id === t.id;
+                      const lastMsg = t.messages?.[0]?.body;
+                      return (
+                        <button
+                          key={t.id}
+                          type="button"
+                          onClick={() => setActiveTeacherThreadId(t.id)}
+                          className={`flex w-full items-center gap-3 rounded-2xl px-3 py-2.5 text-left transition ${
+                            selected
+                              ? 'bg-gemini-pill text-gemini-pillText shadow-sm'
+                              : 'hover:bg-gemini-hover text-gemini-text'
+                          }`}
+                        >
+                          <div
+                            className={`flex h-9 w-9 shrink-0 items-center justify-center rounded-full ${
+                              selected
+                                ? 'bg-white/20 text-white'
+                                : 'bg-emerald-500/15 text-emerald-600 dark:text-emerald-300'
+                            }`}
+                          >
+                            <Icon name="school" size={18} />
+                          </div>
+                          <div className="min-w-0 flex-1">
+                            <div className="truncate text-sm font-semibold">
+                              {t.teacher_name || 'Class Teacher'}
+                            </div>
+                            <p
+                              className={`truncate text-xs ${
+                                selected ? 'text-white/80' : 'text-gemini-muted'
+                              }`}
+                            >
+                              {lastMsg
+                                ? lastMsg.startsWith('[PHOTO:')
+                                  ? '📷 Photo'
+                                  : lastMsg
+                                : 'Say hello'}
+                            </p>
+                          </div>
+                        </button>
+                      );
+                    })
+                  )}
+                </div>
+              </div>
+            )}
+
+          {/* Active WhatsApp-style Chat Pane */}
           <div className="flex min-h-0 flex-1 flex-col bg-gemini-bg">
             {/* Chat Header */}
             <div className="flex h-16 shrink-0 items-center justify-between border-b border-gemini-border bg-gemini-elevated px-5">
@@ -1680,7 +1653,7 @@ export default function FamilyPortalPage() {
                       ? 'School Admin'
                       : activeChannel === 'CLASS'
                         ? 'Class Group'
-                        : 'Class Teacher'}
+                        : activeThread?.teacher_name || 'Teacher'}
                     {activeChannel === 'CLASS'
                       ? activeThread?.room_name
                         ? ` · ${activeThread.room_name}`
@@ -1688,16 +1661,6 @@ export default function FamilyPortalPage() {
                       : activeThread?.student_name
                         ? ` · ${activeThread.student_name}`
                         : ''}
-                  </div>
-                  <div className="flex items-center gap-1.5 text-[11px] text-emerald-600 dark:text-emerald-400">
-                    <span className="h-2 w-2 rounded-full bg-emerald-500" />
-                    <span>
-                      {activeChannel === 'ADMIN'
-                        ? 'Private · Parents & Admin'
-                        : activeChannel === 'CLASS'
-                          ? 'Admin, Teachers & all parents of this class'
-                          : 'Parents & Teacher · Admin can see this chat'}
-                    </span>
                   </div>
                 </div>
               </div>
@@ -1914,6 +1877,7 @@ export default function FamilyPortalPage() {
                 <Icon name="send" size={18} />
               </button>
             </form>
+          </div>
           </div>
         </div>
         );

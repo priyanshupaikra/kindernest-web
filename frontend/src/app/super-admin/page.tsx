@@ -152,7 +152,7 @@ export default function SuperAdminPage() {
     setTimeout(() => setCopiedCode((prev) => (prev === code ? null : prev)), 2000);
   };
   const [tab, setTab] = useState<SuperTab>('overview');
-  const [msgChannel, setMsgChannel] = useState<'parent' | 'staff' | 'parentTeacher' | 'class'>('parent');
+  const [msgChannel, setMsgChannel] = useState<'parent' | 'staff' | 'parentTeacher'>('parent');
   const [selectedSchoolId, setSelectedSchoolId] = useState<string | null>(null);
   const [schoolDetailTab, setSchoolDetailTab] = useState<'rooms' | 'students' | 'parents' | 'staff'>('rooms');
   const [selectedSuperRoomId, setSelectedSuperRoomId] = useState<string | null>(null);
@@ -550,7 +550,7 @@ export default function SuperAdminPage() {
     { id: 'overview', label: 'Overview', icon: 'dashboard' },
     { id: 'schools', label: 'Play Schools', icon: 'apartment', count: schools.length },
     { id: 'subscriptions', label: 'Subscriptions', icon: 'workspace_premium' },
-    { id: 'messages', label: 'Messaging', icon: 'chat_bubble_outline' },
+    { id: 'messages', label: 'Messages', icon: 'chat_bubble_outline' },
     { id: 'broadcast', label: 'Broadcast', icon: 'campaign' },
     { id: 'profile', label: 'Profile', icon: 'account_circle' },
   ];
@@ -2141,7 +2141,7 @@ export default function SuperAdminPage() {
         <div className="flex min-h-0 flex-1 flex-col">
           <div className="flex flex-wrap items-center justify-between gap-3 px-4 py-4 sm:px-6">
             <div>
-              <h1 className="google-sans-flex text-2xl font-normal">Messaging</h1>
+              <h1 className="google-sans-flex text-2xl font-normal">Messages</h1>
               <p className="text-xs text-gemini-muted">
                 Chat one to one with parents and teachers, follow parent ↔ teacher chats, or message a whole class.
               </p>
@@ -2178,18 +2178,7 @@ export default function SuperAdminPage() {
                     : 'text-gemini-muted hover:text-gemini-text'
                 }`}
               >
-                Parent ↔ Teacher
-              </button>
-              <button
-                type="button"
-                onClick={() => setMsgChannel('class')}
-                className={`rounded-full px-4 py-1.5 text-xs font-semibold transition ${
-                  msgChannel === 'class'
-                    ? 'bg-gemini-pill text-gemini-pillText shadow-sm'
-                    : 'text-gemini-muted hover:text-gemini-text'
-                }`}
-              >
-                Class Groups
+                Parent + Teacher
               </button>
             </div>
           </div>
@@ -2202,9 +2191,7 @@ export default function SuperAdminPage() {
                   ? 'PARENT'
                   : msgChannel === 'staff'
                     ? 'STAFF'
-                    : msgChannel === 'parentTeacher'
-                      ? 'PARENT_TEACHER'
-                      : 'CLASS'
+                    : 'PARENT_TEACHER'
               }
               searchQuery={search}
             />

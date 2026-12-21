@@ -61,6 +61,7 @@ interface AdminStudentRow {
   first_name: string;
   last_name: string;
   dob: string;
+  admission_date?: string;
   status: string;
   interests?: string[];
   hobbies?: string[];
@@ -289,7 +290,8 @@ export default function AdminPortalPage() {
   }, [openExpenseMenuId]);
   const [modal, setModal] = useState<AdminModal>(null);
   const [actionToast, setActionToast] = useState<string | null>(null);
-  const [adminMsgTab, setAdminMsgTab] = useState<'parent' | 'staff' | 'parentTeacher' | 'class'>('parent');
+  const [adminMsgTab, setAdminMsgTab] = useState<'parent' | 'staff' | 'parentTeacher'>('parent');
+  const [selectedStaffId, setSelectedStaffId] = useState<string | null>(null);
   const [attendancePeriod, setAttendancePeriod] = useState<'week' | 'month' | 'term'>('week');
 
   const [localInquiries, setLocalInquiries] = useState<InquiryItem[]>([]);
@@ -354,6 +356,8 @@ export default function AdminPortalPage() {
   const [panelNotes, setPanelNotes] = useState('');
   const [panelRoomId, setPanelRoomId] = useState('');
   const [panelStatus, setPanelStatus] = useState<'ACTIVE' | 'WAITLISTED' | 'PROSPECT' | 'SUSPENDED' | 'INACTIVE' | 'WITHDRAWN'>('ACTIVE');
+  const [panelDob, setPanelDob] = useState('');
+  const [panelAdmissionDate, setPanelAdmissionDate] = useState('');
   const [savingProfile, setSavingProfile] = useState(false);
   const [roomSection, setRoomSection] = useState<'students' | 'subjects' | 'message'>('students');
   const [roomStudentSearch, setRoomStudentSearch] = useState('');
@@ -1250,6 +1254,8 @@ export default function AdminPortalPage() {
     setPanelNotes(student.admin_notes ?? '');
     setPanelRoomId(student.room?.id ?? '');
     setPanelStatus((student.status as 'ACTIVE' | 'WAITLISTED' | 'PROSPECT' | 'SUSPENDED' | 'INACTIVE' | 'WITHDRAWN') || 'ACTIVE');
+    setPanelDob(student.dob ?? '');
+    setPanelAdmissionDate(student.admission_date ?? '');
     setNewInterest('');
     setNewHobby('');
   };
@@ -1263,6 +1269,8 @@ export default function AdminPortalPage() {
         roleOverride: 'BRANCH_ADMIN',
         body: JSON.stringify({
           status: panelStatus,
+          ...(panelDob ? { dob: panelDob } : {}),
+          ...(panelAdmissionDate ? { admission_date: panelAdmissionDate } : {}),
           ...(panelRoomId ? { room_id: panelRoomId } : {}),
           interests: panelInterests,
           hobbies: panelHobbies,
@@ -1531,7 +1539,7 @@ export default function AdminPortalPage() {
     { id: 'room', label: 'New Class', icon: 'meeting_room', onClick: () => setModal('room') },
     { id: 'student', label: 'Add Student', icon: 'person_add', onClick: () => setModal('student') },
     { id: 'staff', label: 'Add Staff', icon: 'badge', onClick: () => setModal('staff') },
-    { id: 'announce', label: 'Messaging', icon: 'chat_bubble_outline', onClick: () => setTab('broadcast') },
+    { id: 'announce', label: 'Messages', icon: 'chat_bubble_outline', onClick: () => setTab('broadcast') },
     { id: 'send-broadcast', label: 'Broadcast', icon: 'campaign', onClick: () => setTab('announcements') },
   ];
 
@@ -1546,7 +1554,7 @@ export default function AdminPortalPage() {
   ];
 
   const mainNavItems: Array<{ id: AdminTab; label: string; icon: string; badge?: string; count?: number }> = [
-    { id: 'broadcast', label: 'Messaging', icon: 'chat_bubble_outline' },
+    { id: 'broadcast', label: 'Messages', icon: 'chat_bubble_outline' },
     { id: 'announcements', label: 'Broadcast', icon: 'campaign' },
     { id: 'billing', label: 'Fee Collect', icon: 'payments', count: invoices.length },
     { id: 'gateways', label: 'Payment Gateway', icon: 'account_balance' },
@@ -2420,7 +2428,8 @@ export default function AdminPortalPage() {
                       ? `${selectedStudent.room.name}${selectedStudent.room.class_code ? ` (${selectedStudent.room.class_code})` : ''}`
                       : 'Unassigned'}
                   </span>{' '}
-                  · DOB: {selectedStudent.dob}
+                  · DOB: {selectedStudent.dob} · Admission Date:{' '}
+                  {selectedStudent.admission_date || '—'}
                 </p>
               </div>
             </div>
@@ -2504,6 +2513,24 @@ export default function AdminPortalPage() {
                         <option value="PROSPECT">Prospect</option>
                         <option value="WITHDRAWN">Withdrawn</option>
                       </select>
+                    </div>
+                    <div>
+                      <label className="mb-1 block text-xs text-gemini-muted">Date of Birth</label>
+                      <input
+                        type="date"
+                        value={panelDob}
+                        onChange={(e) => setPanelDob(e.target.value)}
+                        className="w-full rounded-2xl border border-gemini-border bg-gemini-elevated px-3 py-2 font-mono text-sm focus:outline-none"
+                      />
+                    </div>
+                    <div>
+                      <label className="mb-1 block text-xs text-gemini-muted">Date of Admission</label>
+                      <input
+                        type="date"
+                        value={panelAdmissionDate}
+                        onChange={(e) => setPanelAdmissionDate(e.target.value)}
+                        className="w-full rounded-2xl border border-gemini-border bg-gemini-elevated px-3 py-2 font-mono text-sm focus:outline-none"
+                      />
                     </div>
                   </div>
 
@@ -3818,7 +3845,150 @@ export default function AdminPortalPage() {
         );
       })()}
 
-      {tab === 'workforce' && (
+      {tab === 'workforce' && (() => {
+        const selectedStaff = selectedStaffId
+          ? staffList.find((s) => s.id === selectedStaffId) ?? null
+          : null;
+        if (selectedStaff) {
+          const initials = selectedStaff.full_name
+            .trim()
+            .split(/\s+/)
+            .slice(0, 2)
+            .map((p) => p[0]?.toUpperCase() ?? '')
+            .join('') || 'T';
+          return (
+            <div className="space-y-4">
+              <div className="flex items-center justify-between gap-3">
+                <button
+                  type="button"
+                  onClick={() => setSelectedStaffId(null)}
+                  className="inline-flex items-center gap-1.5 rounded-full border border-gemini-border bg-gemini-surfaceAlt px-4 py-2 text-xs font-medium text-gemini-text hover:bg-gemini-hover"
+                >
+                  <Icon name="arrow_back" size={16} />
+                  <span>Back to Teachers</span>
+                </button>
+                <div className="flex flex-wrap items-center gap-2">
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setAdminMsgTab('staff');
+                      setTab('broadcast');
+                    }}
+                    className="inline-flex items-center gap-1.5 rounded-full border border-gemini-border bg-gemini-surfaceAlt px-4 py-2 text-xs font-medium text-gemini-text hover:bg-gemini-hover"
+                  >
+                    <Icon name="chat_bubble_outline" size={15} />
+                    <span>Message</span>
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() =>
+                      setEditingStaff({
+                        id: selectedStaff.id,
+                        full_name: selectedStaff.full_name,
+                        email: selectedStaff.email ?? '',
+                        phone: selectedStaff.phone ?? '',
+                        role:
+                          selectedStaff.role === 'STAFF'
+                            ? 'TEACHER'
+                            : ((selectedStaff.role as 'TEACHER' | 'BRANCH_ADMIN' | 'ACCOUNTANT') || 'TEACHER'),
+                        assigned_room_ids: selectedStaff.assigned_rooms.map((r) => r.id),
+                      })
+                    }
+                    className="inline-flex items-center gap-1.5 rounded-full bg-gemini-pill px-4 py-2 text-xs font-medium text-gemini-pillText"
+                  >
+                    <Icon name="edit" size={15} />
+                    <span>Edit / Assign Classes</span>
+                  </button>
+                </div>
+              </div>
+
+              <div className="rounded-3xl border border-gemini-border bg-gemini-surfaceAlt p-6">
+                <div className="flex flex-wrap items-center gap-4">
+                  <div className="flex h-14 w-14 shrink-0 items-center justify-center rounded-full bg-gemini-pill text-lg font-bold text-gemini-pillText">
+                    {initials}
+                  </div>
+                  <div className="min-w-0 flex-1">
+                    <div className="flex flex-wrap items-center gap-2">
+                      <h1 className="google-sans-flex text-2xl font-normal text-gemini-text">
+                        {selectedStaff.full_name}
+                      </h1>
+                      <span className="rounded-full bg-purple-500/15 px-2.5 py-0.5 text-[11px] font-semibold text-purple-700 dark:text-purple-300">
+                        {selectedStaff.role === 'TEACHER' ? 'Teacher' : formatLabel(selectedStaff.role)}
+                      </span>
+                      <span
+                        className={`rounded-full px-2.5 py-0.5 text-[11px] font-semibold ${
+                          selectedStaff.status === 'SUSPENDED'
+                            ? 'bg-amber-500/15 text-amber-700 dark:text-amber-300'
+                            : 'bg-emerald-500/15 text-emerald-700 dark:text-emerald-300'
+                        }`}
+                      >
+                        {selectedStaff.status === 'SUSPENDED' ? 'Suspended' : 'Active'}
+                      </span>
+                    </div>
+                    <div className="mt-1 flex flex-wrap items-center gap-4 text-xs text-gemini-muted">
+                      <span className="inline-flex items-center gap-1">
+                        <Icon name="mail" size={14} />
+                        {selectedStaff.email ?? 'No email'}
+                      </span>
+                      <span className="inline-flex items-center gap-1">
+                        <Icon name="call" size={14} />
+                        {selectedStaff.phone ?? 'No phone'}
+                      </span>
+                    </div>
+                  </div>
+                </div>
+              </div>
+
+              <div className="rounded-3xl border border-gemini-border bg-gemini-surfaceAlt p-6">
+                <div className="flex items-center justify-between gap-2">
+                  <div>
+                    <h2 className="text-base font-semibold text-gemini-text">Connected Classes</h2>
+                    <p className="text-xs text-gemini-muted">
+                      Classes this {selectedStaff.role === 'TEACHER' ? 'teacher' : 'staff member'} is assigned to.
+                    </p>
+                  </div>
+                  <span className="rounded-full bg-gemini-surface px-3 py-1 font-mono text-xs font-semibold text-gemini-text">
+                    {selectedStaff.assigned_rooms.length} {selectedStaff.assigned_rooms.length === 1 ? 'Class' : 'Classes'}
+                  </span>
+                </div>
+
+                {selectedStaff.assigned_rooms.length === 0 ? (
+                  <div className="mt-4 rounded-2xl border border-dashed border-gemini-border bg-gemini-elevated p-5 text-center text-xs text-gemini-muted">
+                    Not restricted to specific classes (has access to all classes). Click &quot;Edit / Assign Classes&quot; to assign specific rooms.
+                  </div>
+                ) : (
+                  <div className="mt-4 grid gap-3 sm:grid-cols-2 lg:grid-cols-3">
+                    {selectedStaff.assigned_rooms.map((rm) => {
+                      const roomDetail = roomsList.find((x) => x.id === rm.id);
+                      return (
+                        <div
+                          key={rm.id}
+                          className="rounded-2xl border border-gemini-border bg-gemini-elevated p-4"
+                        >
+                          <div className="flex items-center justify-between gap-2">
+                            <span className="text-sm font-semibold text-gemini-text">{rm.name}</span>
+                            {rm.classCode && (
+                              <span className="rounded-full bg-gemini-surface px-2.5 py-0.5 font-mono text-[11px] font-semibold text-gemini-primary">
+                                {rm.classCode}
+                              </span>
+                            )}
+                          </div>
+                          {roomDetail && (
+                            <div className="mt-2 text-xs text-gemini-muted">
+                              Age {roomDetail.age_band} · Ratio 1:{roomDetail.max_ratio}
+                            </div>
+                          )}
+                        </div>
+                      );
+                    })}
+                  </div>
+                )}
+              </div>
+            </div>
+          );
+        }
+
+        return (
         <div className="space-y-4">
           <div className="flex flex-wrap items-center justify-between gap-3">
             <div>
@@ -3961,7 +4131,8 @@ export default function AdminPortalPage() {
               .map((st) => (
                 <div
                   key={st.id}
-                  className="flex items-start justify-between gap-3 rounded-3xl border border-gemini-border bg-gemini-surfaceAlt p-4"
+                  onClick={() => setSelectedStaffId(st.id)}
+                  className="flex cursor-pointer items-start justify-between gap-3 rounded-3xl border border-gemini-border bg-gemini-surfaceAlt p-4 transition hover:border-gemini-primary/40"
                 >
                   <div className="min-w-0">
                     <div className="flex flex-wrap items-center gap-2">
@@ -3973,16 +4144,31 @@ export default function AdminPortalPage() {
                       )}
                     </div>
                     <div className="mt-0.5 text-xs text-gemini-muted">
-                      {st.email ?? 'No email'} ·{' '}
-                      {st.assigned_rooms.length > 0
-                        ? st.assigned_rooms
-                            .map((r) => `${r.name}${r.classCode ? ` (${r.classCode})` : ''}`)
-                            .join(', ')
-                        : 'All Classes'}
+                      {st.email ?? 'No email'}
+                    </div>
+                    <div className="mt-2 flex flex-wrap gap-1.5">
+                      {st.assigned_rooms.length > 0 ? (
+                        st.assigned_rooms.map((r) => (
+                          <span
+                            key={r.id}
+                            className="inline-flex items-center gap-1 rounded-full border border-gemini-border bg-gemini-elevated px-2.5 py-0.5 text-[11px] text-gemini-text"
+                          >
+                            <Icon name="meeting_room" size={12} className="text-gemini-primary" />
+                            <span>{r.name}</span>
+                            {r.classCode && (
+                              <span className="font-mono text-[10px] text-gemini-muted">
+                                ({r.classCode})
+                              </span>
+                            )}
+                          </span>
+                        ))
+                      ) : (
+                        <span className="text-[11px] text-gemini-muted">All Classes</span>
+                      )}
                     </div>
                   </div>
 
-                  <div className="relative shrink-0" data-staff-menu>
+                  <div className="relative shrink-0" data-staff-menu onClick={(e) => e.stopPropagation()}>
                     <button
                       type="button"
                       onClick={() =>
@@ -3995,6 +4181,17 @@ export default function AdminPortalPage() {
                     </button>
                     {openStaffMenuId === st.id && (
                       <div className="absolute right-0 z-30 mt-1 w-48 rounded-2xl border border-gemini-border bg-gemini-elevated p-1.5 text-gemini-text shadow-lg">
+                        <button
+                          type="button"
+                          onClick={() => {
+                            setOpenStaffMenuId(null);
+                            setSelectedStaffId(st.id);
+                          }}
+                          className="flex w-full items-center gap-2 rounded-xl px-3 py-2 text-left text-xs hover:bg-gemini-hover"
+                        >
+                          <Icon name="badge" size={15} className="text-gemini-primary" />
+                          <span>View Profile</span>
+                        </button>
                         {(st.role === 'TEACHER' || st.role === 'STAFF') && (
                           <button
                             type="button"
@@ -4129,15 +4326,16 @@ export default function AdminPortalPage() {
             )}
           </div>
         </div>
-      )}
+        );
+      })()}
 
       {tab === 'broadcast' && (
         <div className="flex min-h-0 flex-1 flex-col">
           <div className="flex flex-wrap items-center justify-between gap-3 px-4 py-4 sm:px-6">
             <div>
-              <h1 className="google-sans-flex text-2xl font-normal">Messaging</h1>
+              <h1 className="google-sans-flex text-2xl font-normal">Messages</h1>
               <p className="text-xs text-gemini-muted">
-                Chat one to one with parents and teachers, follow parent ↔ teacher chats, or message a whole class.
+                Chat one to one with parents and teachers, or reply in parent + teacher chats.
               </p>
             </div>
             <div className="flex gap-1.5 rounded-full bg-gemini-surface p-1">
@@ -4172,18 +4370,7 @@ export default function AdminPortalPage() {
                     : 'text-gemini-muted hover:text-gemini-text'
                 }`}
               >
-                Parent ↔ Teacher
-              </button>
-              <button
-                type="button"
-                onClick={() => setAdminMsgTab('class')}
-                className={`rounded-full px-4 py-1.5 text-xs font-semibold transition ${
-                  adminMsgTab === 'class'
-                    ? 'bg-gemini-pill text-gemini-pillText shadow-sm'
-                    : 'text-gemini-muted hover:text-gemini-text'
-                }`}
-              >
-                Class Groups
+                Parent + Teacher
               </button>
             </div>
           </div>
@@ -4196,9 +4383,7 @@ export default function AdminPortalPage() {
                   ? 'PARENT'
                   : adminMsgTab === 'staff'
                     ? 'STAFF'
-                    : adminMsgTab === 'parentTeacher'
-                      ? 'PARENT_TEACHER'
-                      : 'CLASS'
+                    : 'PARENT_TEACHER'
               }
               searchQuery={search}
             />
@@ -7891,13 +8076,6 @@ export default function AdminPortalPage() {
                 <option value="BRANCH_ADMIN">Branch Admin</option>
                 <option value="ACCOUNTANT">Accountant</option>
               </select>
-              <input
-                required
-                placeholder="4-6 digit Kiosk PIN"
-                value={staffForm.pin}
-                onChange={(e) => setStaffForm({ ...staffForm, pin: e.target.value })}
-                className="w-full rounded-2xl border border-gemini-border bg-gemini-surfaceAlt px-4 py-2.5 font-mono text-sm focus:outline-none"
-              />
               {roomsList.length > 0 && (
                 <div className="rounded-2xl border border-gemini-border bg-gemini-surfaceAlt p-3">
                   <div className="mb-1.5 text-xs font-medium text-gemini-muted">

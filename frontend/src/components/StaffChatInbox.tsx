@@ -2,7 +2,7 @@
 
 import { useQuery, useQueryClient } from '@tanstack/react-query';
 import React, { useEffect, useRef, useState } from 'react';
-import { apiFetch, getSession, PortalRole } from '../lib/api';
+import { apiFetch, getSession, PortalRole, uploadMediaFile } from '../lib/api';
 import {
   addPendingMessage,
   confirmPendingMessage,
@@ -22,7 +22,8 @@ interface StaffChatInboxProps {
     | 'STAFF'
     | 'CLASS'
     | 'TEACHER_PARENT'
-    | 'TEACHER_ADMIN';
+    | 'TEACHER_ADMIN'
+    | 'TEACHER_PEER';
   searchQuery?: string;
 }
 
@@ -48,15 +49,15 @@ function parseChatBody(body: string): { photoUrl: string | null; text: string } 
  */
 function threadChannel(t: {
   kind: 'ADMIN' | 'TEACHER' | 'STAFF' | 'CLASS';
-  recipient_type?: 'PARENT' | 'STAFF' | 'ADMIN' | 'CLASS';
+  recipient_type?: 'PARENT' | 'STAFF' | 'ADMIN' | 'CLASS' | 'PEER';
 }): 'PARENT' | 'PARENT_TEACHER' | 'STAFF' | 'CLASS' {
   if (t.recipient_type === 'CLASS' || t.kind === 'CLASS') return 'CLASS';
   if (t.recipient_type === 'STAFF' || t.recipient_type === 'ADMIN') return 'STAFF';
   return t.kind === 'ADMIN' ? 'PARENT' : 'PARENT_TEACHER';
 }
 
-function threadIcon(recipientType?: 'PARENT' | 'STAFF' | 'ADMIN' | 'CLASS') {
-  return recipientType === 'STAFF'
+function threadIcon(recipientType?: 'PARENT' | 'STAFF' | 'ADMIN' | 'CLASS' | 'PEER') {
+  return recipientType === 'STAFF' || recipientType === 'PEER'
     ? 'badge'
     : recipientType === 'ADMIN'
       ? 'admin_panel_settings'
@@ -69,6 +70,8 @@ export function StaffChatInbox({ mode, channel = 'ALL', searchQuery = '' }: Staf
   const roleOverride: PortalRole = mode === 'ADMIN' ? 'BRANCH_ADMIN' : 'TEACHER';
   const [selectedThreadId, setSelectedThreadId] = useState<string | null>(null);
   const [draft, setDraft] = useState('');
+  const [photoDraft, setPhotoDraft] = useState<string | null>(null);
+  const fileInputRef = useRef<HTMLInputElement>(null);
   const messagesEndRef = useRef<HTMLDivElement>(null);
   const queryClient = useQueryClient();
 
@@ -79,7 +82,7 @@ export function StaffChatInbox({ mode, channel = 'ALL', searchQuery = '' }: Staf
         threads: Array<{
           id: string;
           kind: 'ADMIN' | 'TEACHER' | 'STAFF' | 'CLASS';
-          recipient_type?: 'PARENT' | 'STAFF' | 'ADMIN' | 'CLASS';
+          recipient_type?: 'PARENT' | 'STAFF' | 'ADMIN' | 'CLASS' | 'PEER';
           student_name?: string | null;
           room_name?: string | null;
           guardian_names?: string | null;
@@ -88,8 +91,7 @@ export function StaffChatInbox({ mode, channel = 'ALL', searchQuery = '' }: Staf
           messages?: Array<{ body: string; createdAt: string }>;
         }>;
       }>('/messages/threads', { roleOverride }),
-    // Live updates arrive over the WebSocket; polling is only a safety net.
-    refetchInterval: 20000,
+    // Live updates arrive over the WebSocket (no polling).
     retry: false,
   });
 
@@ -100,9 +102,14 @@ export function StaffChatInbox({ mode, channel = 'ALL', searchQuery = '' }: Staf
       : rawThreads.filter((t) =>
           channel === 'TEACHER_ADMIN'
             ? t.recipient_type === 'ADMIN'
-            : channel === 'TEACHER_PARENT'
-              ? t.recipient_type !== 'ADMIN'
-              : threadChannel(t) === channel,
+            : channel === 'TEACHER_PEER'
+              ? t.recipient_type === 'PEER'
+              : channel === 'TEACHER_PARENT'
+                ? t.recipient_type !== 'ADMIN' &&
+                  t.recipient_type !== 'PEER' &&
+                  t.recipient_type !== 'CLASS' &&
+                  t.kind !== 'CLASS'
+                : threadChannel(t) === channel,
         );
   const allThreads = [...channelThreads].sort((a, b) => {
     const aTime = new Date(a.last_message_at || a.messages?.[0]?.createdAt || 0).getTime();
@@ -155,7 +162,6 @@ export function StaffChatInbox({ mode, channel = 'ALL', searchQuery = '' }: Staf
         }>;
       }>(`/messages/threads/${activeThread!.id}/messages`, { roleOverride }),
     enabled: Boolean(activeThread?.id),
-    refetchInterval: 15000,
     retry: false,
   });
 
@@ -177,13 +183,15 @@ export function StaffChatInbox({ mode, channel = 'ALL', searchQuery = '' }: Staf
   const handleSend = async (e: React.FormEvent) => {
     e.preventDefault();
     const text = draft.trim();
-    if (!text || !activeThread?.id) return;
-    const body = text;
+    if ((!text && !photoDraft) || !activeThread?.id) return;
+    const photo = photoDraft;
+    const body = photo ? `[PHOTO:${photo}]${text ? `\n${text}` : ''}` : text;
     const threadId = activeThread.id;
     const queryKey = ['staff-chat-messages', mode, threadId] as const;
     const clientMsgId = newClientMsgId();
     // WhatsApp-style: bubble appears and the box clears immediately; the request runs behind it.
     setDraft('');
+    setPhotoDraft(null);
     addPendingMessage(queryClient, queryKey, clientMsgId, body, getSession().fullName ?? 'You');
     try {
       const sent = await apiFetch<{ id: string; createdAt: string; body: string }>(
@@ -202,7 +210,8 @@ export function StaffChatInbox({ mode, channel = 'ALL', searchQuery = '' }: Staf
       void queryClient.invalidateQueries({ queryKey: ['staff-chat-threads'] });
     } catch {
       removePendingMessage(queryClient, queryKey, clientMsgId);
-      setDraft(body);
+      setDraft(text);
+      setPhotoDraft(photo);
     }
   };
 
@@ -214,27 +223,26 @@ export function StaffChatInbox({ mode, channel = 'ALL', searchQuery = '' }: Staf
       : d.toLocaleTimeString('en-US', { hour: '2-digit', minute: '2-digit', hour12: true });
   };
 
+  const hideThreadList = mode === 'TEACHER' && channel === 'TEACHER_ADMIN';
+
   return (
     <div className="flex h-full min-h-0 flex-1 flex-col overflow-hidden bg-transparent sm:flex-row">
-      {/* Left Family Thread List */}
+      {/* Left Family Thread List (hidden for single 1:1 Teacher <-> Admin chat) */}
+      {!hideThreadList && (
       <div className="flex w-full shrink-0 flex-col border-b border-gemini-border bg-transparent sm:w-72 sm:border-b-0 sm:border-r">
-        <div className="flex h-16 shrink-0 items-center border-b border-gemini-border px-4">
-          <h2 className="google-sans-flex text-lg font-bold text-gemini-text">
-            {mode === 'ADMIN'
-              ? channel === 'STAFF'
+        {mode === 'ADMIN' && (
+          <div className="flex h-16 shrink-0 items-center border-b border-gemini-border px-4">
+            <h2 className="google-sans-flex text-lg font-bold text-gemini-text">
+              {channel === 'STAFF'
                 ? 'Teachers'
                 : channel === 'CLASS'
                   ? 'Class Groups'
                   : channel === 'PARENT_TEACHER'
-                    ? 'Parent ↔ Teacher'
-                    : 'Parents'
-              : channel === 'TEACHER_ADMIN'
-                ? 'Admin'
-                : channel === 'TEACHER_PARENT'
-                  ? 'Parents'
-                  : 'Chats'}
-          </h2>
-        </div>
+                    ? 'Parent + Teacher'
+                    : 'Parents'}
+            </h2>
+          </div>
+        )}
 
         <div className="flex-1 space-y-1 overflow-y-auto p-2">
           {threads.length === 0 ? (
@@ -247,13 +255,15 @@ export function StaffChatInbox({ mode, channel = 'ALL', searchQuery = '' }: Staf
                     : channel === 'CLASS'
                       ? 'No class groups yet.'
                       : channel === 'PARENT_TEACHER'
-                        ? 'No parent ↔ teacher chats yet.'
+                        ? 'No parent + teacher chats yet.'
                         : 'No parent chats yet.'
                   : channel === 'TEACHER_ADMIN'
                     ? 'No admin chat yet.'
-                    : channel === 'TEACHER_PARENT'
-                      ? 'No parent chats yet.'
-                      : 'No chats yet.'}
+                    : channel === 'TEACHER_PEER'
+                      ? 'No other teachers found.'
+                      : channel === 'TEACHER_PARENT'
+                        ? 'No parent chats yet.'
+                        : 'No chats yet.'}
             </div>
           ) : (
             threads.map((t) => {
@@ -287,19 +297,6 @@ export function StaffChatInbox({ mode, channel = 'ALL', searchQuery = '' }: Staf
                         {t.student_name || 'Family Chat'}
                       </span>
                       <div className="flex shrink-0 items-center gap-1">
-                        {mode === 'ADMIN' && t.recipient_type !== 'STAFF' && t.recipient_type !== 'CLASS' && (
-                          <span
-                            className={`rounded-full px-1.5 py-0.5 text-[10px] font-medium ${
-                              isSelected
-                                ? 'bg-white/20 text-white'
-                                : t.kind === 'ADMIN'
-                                  ? 'bg-purple-500/15 text-purple-700 dark:text-purple-300'
-                                  : 'bg-blue-500/15 text-blue-700 dark:text-blue-300'
-                            }`}
-                          >
-                            {t.kind === 'ADMIN' ? 'Admin' : 'Teacher'}
-                          </span>
-                        )}
                         {t.room_name && (
                           <span className={`text-[10px] ${isSelected ? 'text-white/80' : 'text-gemini-muted'}`}>
                             {t.room_name}
@@ -313,7 +310,7 @@ export function StaffChatInbox({ mode, channel = 'ALL', searchQuery = '' }: Staf
                           ? t.messages[0].body.startsWith('[PHOTO:')
                             ? '📷 Photo'
                             : t.messages[0].body
-                          : 'No messages yet'}
+                          : t.guardian_names || 'No messages yet'}
                       </p>
                       {(t.unread_count ?? 0) > 0 && (
                         <span
@@ -334,6 +331,7 @@ export function StaffChatInbox({ mode, channel = 'ALL', searchQuery = '' }: Staf
           )}
         </div>
       </div>
+      )}
 
       {/* Right Chat Pane */}
       <div className="flex min-h-0 flex-1 flex-col bg-gemini-bg">
@@ -352,19 +350,11 @@ export function StaffChatInbox({ mode, channel = 'ALL', searchQuery = '' }: Staf
                     {activeThread.student_name || 'Family Chat'}
                     {activeThread.room_name ? ` · ${activeThread.room_name}` : ''}
                   </div>
-                  <div className="text-[11px] text-emerald-600 dark:text-emerald-400">
-                    {activeThread.recipient_type === 'CLASS'
-                      ? 'Class group · Admin, Teachers & Parents'
-                      : activeThread.recipient_type === 'STAFF'
-                        ? 'Admin ↔ Teacher'
-                        : activeThread.recipient_type === 'ADMIN'
-                          ? 'School Admin ↔ Teacher'
-                          : activeThread.kind === 'ADMIN'
-                            ? 'Admin ↔ Parents (private)'
-                            : mode === 'ADMIN'
-                              ? 'Parents ↔ Teacher · Admin can reply'
-                              : 'Teacher ↔ Parents · Admin can see'}
-                  </div>
+                  {activeThread.guardian_names && (
+                    <div className="text-xs text-gemini-muted">
+                      {activeThread.guardian_names}
+                    </div>
+                  )}
                 </div>
               </div>
             </div>
@@ -464,33 +454,75 @@ export function StaffChatInbox({ mode, channel = 'ALL', searchQuery = '' }: Staf
               )}
               <div ref={messagesEndRef} />
             </div>
-
-            <form
-              onSubmit={handleSend}
-              className="flex items-center gap-2 border-t border-gemini-border bg-gemini-elevated px-4 py-3"
-            >
-              <input
-                type="text"
-                value={draft}
-                onChange={(e) => setDraft(e.target.value)}
-                placeholder={`Reply as ${mode === 'ADMIN' ? 'Admin' : 'Teacher'}...`}
-                className="min-w-0 flex-1 rounded-full border border-gemini-border bg-gemini-surfaceAlt px-4 py-2.5 text-sm text-gemini-text placeholder:text-gemini-muted focus:border-gemini-primary focus:outline-none"
-              />
-              <button
-                type="submit"
-                disabled={!draft.trim()}
-                aria-label="Send reply"
-                className="flex h-10 w-10 shrink-0 items-center justify-center rounded-full bg-gemini-pill text-white transition hover:opacity-90 disabled:opacity-50"
-              >
-                <Icon name="send" size={18} />
-              </button>
-            </form>
           </>
         ) : (
-          <div className="flex flex-1 items-center justify-center text-xs text-gemini-muted">
+          <div className="flex flex-1 items-center justify-center bg-gemini-surface/40 text-xs text-gemini-muted">
             Select a conversation to view messages.
           </div>
         )}
+
+        {photoDraft && (
+          <div className="flex items-center gap-3 border-t border-gemini-border bg-gemini-surfaceAlt px-4 py-2">
+            <img src={photoDraft} alt="Preview" className="h-12 w-12 rounded-xl object-cover" />
+            <span className="flex-1 text-xs text-gemini-muted">Photo ready to send</span>
+            <button
+              type="button"
+              onClick={() => setPhotoDraft(null)}
+              className="text-gemini-muted hover:text-allergy"
+              aria-label="Remove photo"
+            >
+              <Icon name="close" size={16} />
+            </button>
+          </div>
+        )}
+
+        <form
+          onSubmit={handleSend}
+          className="flex items-center gap-2 border-t border-gemini-border bg-gemini-elevated px-4 py-3"
+        >
+          <input
+            ref={fileInputRef}
+            type="file"
+            accept="image/*"
+            className="hidden"
+            onChange={async (e) => {
+              const file = e.target.files?.[0];
+              if (!file) return;
+              e.target.value = '';
+              try {
+                const uploaded = await uploadMediaFile(file, 'PHOTO', roleOverride);
+                setPhotoDraft(uploaded.signed_url);
+              } catch {
+                // Ignore if upload fails
+              }
+            }}
+          />
+          <button
+            type="button"
+            disabled={!activeThread}
+            onClick={() => fileInputRef.current?.click()}
+            aria-label="Attach photo"
+            className="flex h-10 w-10 shrink-0 items-center justify-center rounded-full bg-gemini-surface text-gemini-primary transition hover:bg-gemini-hover disabled:opacity-50"
+          >
+            <Icon name="photo_camera" size={19} />
+          </button>
+          <input
+            type="text"
+            value={draft}
+            disabled={!activeThread}
+            onChange={(e) => setDraft(e.target.value)}
+            placeholder={`Reply as ${mode === 'ADMIN' ? 'Admin' : 'Teacher'}...`}
+            className="min-w-0 flex-1 rounded-full border border-gemini-border bg-gemini-surfaceAlt px-4 py-2.5 text-sm text-gemini-text placeholder:text-gemini-muted focus:border-gemini-primary focus:outline-none disabled:opacity-60"
+          />
+          <button
+            type="submit"
+            disabled={!activeThread || (!draft.trim() && !photoDraft)}
+            aria-label="Send reply"
+            className="flex h-10 w-10 shrink-0 items-center justify-center rounded-full bg-gemini-pill text-white transition hover:opacity-90 disabled:opacity-50"
+          >
+            <Icon name="send" size={18} />
+          </button>
+        </form>
       </div>
     </div>
   );

@@ -94,9 +94,10 @@ export function useRealtimeSync(enabled = true) {
       ws.onclose = () => {
         ws = null;
         if (closedByUnmount) return;
-        const delay = Math.min(15000, 500 * Math.pow(2, attempt));
+        const baseDelay = Math.min(15000, 500 * Math.pow(2, attempt));
+        const jitter = Math.floor(Math.random() * 400);
         attempt += 1;
-        reconnectTimer = setTimeout(connect, delay);
+        reconnectTimer = setTimeout(connect, baseDelay + jitter);
       };
 
       ws.onerror = () => {

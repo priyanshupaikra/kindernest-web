@@ -426,6 +426,7 @@ export class AdminService {
           first_name: s.firstName,
           last_name: s.lastName,
           dob: s.dob.toISOString().slice(0, 10),
+          admission_date: s.createdAt.toISOString().slice(0, 10),
           status: s.status,
           interests: s.interests,
           hobbies: s.hobbies,
@@ -529,6 +530,8 @@ export class AdminService {
     input: {
       first_name?: string;
       last_name?: string;
+      dob?: string;
+      admission_date?: string;
       status?: 'PROSPECT' | 'WAITLISTED' | 'ACTIVE' | 'SUSPENDED' | 'INACTIVE' | 'WITHDRAWN';
       room_id?: string;
       allergens?: string[];
@@ -553,6 +556,10 @@ export class AdminService {
         data: {
           ...(input.first_name ? { firstName: input.first_name } : {}),
           ...(input.last_name ? { lastName: input.last_name } : {}),
+          ...(input.dob ? { dob: new Date(`${input.dob}T00:00:00.000Z`) } : {}),
+          ...(input.admission_date
+            ? { createdAt: new Date(`${input.admission_date}T00:00:00.000Z`) }
+            : {}),
           ...(input.status ? { status: input.status } : {}),
           ...(input.interests !== undefined ? { interests: input.interests } : {}),
           ...(input.hobbies !== undefined ? { hobbies: input.hobbies } : {}),
@@ -647,7 +654,31 @@ export class AdminService {
       await tx.immunization.deleteMany({ where: { organizationId: ctx.orgId, studentId } });
       await tx.approvedPickup.deleteMany({ where: { organizationId: ctx.orgId, studentId } });
       await tx.guardianship.deleteMany({ where: { organizationId: ctx.orgId, studentId } });
+
+      const acts = await tx.activity.findMany({
+        where: { organizationId: ctx.orgId, studentId },
+        select: { id: true },
+      });
+      if (acts.length > 0) {
+        await tx.activityMedia.deleteMany({
+          where: { activityId: { in: acts.map((a) => a.id) } },
+        });
+      }
       await tx.activity.deleteMany({ where: { organizationId: ctx.orgId, studentId } });
+
+      const studentThreads = await tx.thread.findMany({
+        where: { organizationId: ctx.orgId, studentId },
+        select: { id: true },
+      });
+      if (studentThreads.length > 0) {
+        await tx.message.deleteMany({
+          where: { threadId: { in: studentThreads.map((t) => t.id) } },
+        });
+        await tx.thread.deleteMany({
+          where: { id: { in: studentThreads.map((t) => t.id) } },
+        });
+      }
+
       await tx.attendanceEvent.deleteMany({ where: { organizationId: ctx.orgId, studentId } });
       await tx.student.delete({ where: { id: studentId } });
 

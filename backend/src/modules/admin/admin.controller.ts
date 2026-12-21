@@ -43,6 +43,8 @@ const UpdateStudentSchema = z.object({
   status: z.enum(['PROSPECT', 'WAITLISTED', 'ACTIVE', 'SUSPENDED', 'INACTIVE', 'WITHDRAWN']).optional(),
   room_id: z.string().uuid().optional(),
   allergens: z.array(z.string()).optional(),
+  dob: z.string().regex(/^\d{4}-\d{2}-\d{2}$/).optional(),
+  admission_date: z.string().regex(/^\d{4}-\d{2}-\d{2}$/).optional(),
   interests: z.array(z.string()).optional(),
   hobbies: z.array(z.string()).optional(),
   admin_notes: z.string().max(1000).optional(),
