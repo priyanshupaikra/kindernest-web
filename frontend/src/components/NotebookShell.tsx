@@ -102,6 +102,12 @@ export function NotebookShell({
   const [usageModalOpen, setUsageModalOpen] = useState(false);
   const [userSettingsOpen, setUserSettingsOpen] = useState(false);
   const [changePasswordOpen, setChangePasswordOpen] = useState(false);
+  const [editFieldKey, setEditFieldKey] = useState<'email' | 'phone' | null>(null);
+  const [editFieldValue, setEditFieldValue] = useState('');
+  const [profileEmail, setProfileEmail] = useState('');
+  const [profilePhone, setProfilePhone] = useState('');
+  const [editBusy, setEditBusy] = useState(false);
+  const [editFeedback, setEditFeedback] = useState<{ type: 'ok' | 'error'; text: string } | null>(null);
   const [currentPassword, setCurrentPassword] = useState('');
   const [newPassword, setNewPassword] = useState('');
   const [confirmPassword, setConfirmPassword] = useState('');
@@ -163,7 +169,7 @@ export function NotebookShell({
     }
     if (session.token) {
       apiFetch<{
-        user?: { fullName?: string };
+        user?: { fullName?: string; email?: string | null; phone?: string | null };
         organization_name?: string | null;
         branch_name?: string | null;
         feature_flags?: {
@@ -183,6 +189,8 @@ export function NotebookShell({
             setDisplayName(me.user.fullName);
             setSession({ fullName: me.user.fullName });
           }
+          if (me?.user?.email) setProfileEmail(me.user.email);
+          if (me?.user?.phone) setProfilePhone(me.user.phone);
           if (me?.organization_name) {
             setSchoolName(me.organization_name);
           }
@@ -849,12 +857,50 @@ export function NotebookShell({
                 </button>
               </div>
 
-              <div className="rounded-2xl bg-gemini-surface p-4 text-xs">
-                <div className="text-gemini-muted">Signed in as</div>
-                <div className="mt-1 text-sm font-medium text-gemini-text">
-                  {displayName || roleBadge}
+              <div className="rounded-2xl bg-gemini-surface p-4 text-xs space-y-2.5">
+                <div>
+                  <div className="text-gemini-muted">Signed in as</div>
+                  <div className="mt-1 text-sm font-medium text-gemini-text">
+                    {displayName || roleBadge}
+                  </div>
+                  <div className="text-gemini-muted">{roleBadge}</div>
                 </div>
-                <div className="text-gemini-muted">{roleBadge}</div>
+                <div className="flex items-center justify-between gap-2 border-t border-gemini-border pt-2">
+                  <div className="min-w-0">
+                    <div className="text-gemini-muted">Email</div>
+                    <div className="truncate font-medium text-gemini-text">{profileEmail || 'Not set'}</div>
+                  </div>
+                  <button
+                    type="button"
+                    aria-label="Edit Email"
+                    onClick={() => {
+                      setEditFieldKey('email');
+                      setEditFieldValue(profileEmail);
+                      setEditFeedback(null);
+                    }}
+                    className="flex h-8 w-8 shrink-0 items-center justify-center rounded-full text-gemini-primary hover:bg-gemini-hover"
+                  >
+                    <Icon name="edit" size={16} />
+                  </button>
+                </div>
+                <div className="flex items-center justify-between gap-2 border-t border-gemini-border pt-2">
+                  <div className="min-w-0">
+                    <div className="text-gemini-muted">Phone</div>
+                    <div className="truncate font-medium text-gemini-text">{profilePhone || 'Not set'}</div>
+                  </div>
+                  <button
+                    type="button"
+                    aria-label="Edit Phone"
+                    onClick={() => {
+                      setEditFieldKey('phone');
+                      setEditFieldValue(profilePhone);
+                      setEditFeedback(null);
+                    }}
+                    className="flex h-8 w-8 shrink-0 items-center justify-center rounded-full text-gemini-primary hover:bg-gemini-hover"
+                  >
+                    <Icon name="edit" size={16} />
+                  </button>
+                </div>
               </div>
 
               <button
@@ -874,6 +920,83 @@ export function NotebookShell({
               </button>
             </div>
           </div>
+        </div>
+      )}
+
+      {/* Edit Email / Phone Modal */}
+      {editFieldKey && (
+        <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/40 p-4">
+          <form
+            onSubmit={async (e) => {
+              e.preventDefault();
+              setEditFeedback(null);
+              const val = editFieldValue.trim();
+              if (!val) {
+                setEditFeedback({ type: 'error', text: `${editFieldKey === 'email' ? 'Email' : 'Phone'} is required.` });
+                return;
+              }
+              setEditBusy(true);
+              try {
+                await apiFetch('/me', {
+                  method: 'PATCH',
+                  body: JSON.stringify({ [editFieldKey]: val }),
+                });
+                if (editFieldKey === 'email') setProfileEmail(val);
+                else setProfilePhone(val);
+                setEditFieldKey(null);
+              } catch (err) {
+                setEditFeedback({
+                  type: 'error',
+                  text: err instanceof Error ? err.message : 'Unable to update.',
+                });
+              } finally {
+                setEditBusy(false);
+              }
+            }}
+            className="w-full max-w-sm space-y-3 rounded-3xl border border-gemini-border bg-gemini-elevated p-5 shadow-2xl"
+          >
+            <div className="flex items-center justify-between">
+              <h3 className="text-sm font-semibold text-gemini-text">
+                Edit {editFieldKey === 'email' ? 'Email' : 'Phone'}
+              </h3>
+              <button
+                type="button"
+                onClick={() => setEditFieldKey(null)}
+                className="flex h-8 w-8 items-center justify-center rounded-full text-gemini-muted hover:bg-gemini-hover"
+              >
+                <Icon name="close" size={16} />
+              </button>
+            </div>
+            {editFeedback && (
+              <div className="rounded-2xl bg-red-500/15 px-3 py-2 text-xs font-medium text-red-700 dark:text-red-300">
+                {editFeedback.text}
+              </div>
+            )}
+            <input
+              required
+              type={editFieldKey === 'email' ? 'email' : 'tel'}
+              placeholder={editFieldKey === 'email' ? 'Email' : 'Phone'}
+              value={editFieldValue}
+              onChange={(e) => setEditFieldValue(e.target.value)}
+              className="w-full rounded-2xl border border-gemini-border bg-gemini-surfaceAlt px-3.5 py-2.5 text-sm focus:outline-none"
+            />
+            <div className="flex justify-end gap-2 pt-1">
+              <button
+                type="button"
+                onClick={() => setEditFieldKey(null)}
+                className="rounded-full border border-gemini-border px-4 py-2 text-xs font-medium text-gemini-text hover:bg-gemini-hover"
+              >
+                Cancel
+              </button>
+              <button
+                type="submit"
+                disabled={editBusy}
+                className="rounded-full bg-gemini-pill px-4 py-2 text-xs font-semibold text-gemini-pillText disabled:opacity-50"
+              >
+                {editBusy ? 'Saving...' : 'Save'}
+              </button>
+            </div>
+          </form>
         </div>
       )}
 

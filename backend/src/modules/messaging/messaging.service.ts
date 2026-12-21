@@ -124,7 +124,7 @@ export class MessagingService {
           guardianships: {
             select: {
               relation: true,
-              guardian: { select: { fullName: true } },
+              guardian: { select: { fullName: true, phone: true } },
             },
           },
         },
@@ -314,6 +314,12 @@ export class MessagingService {
               })
               .filter(Boolean)
               .join(' & '),
+            parents: s.guardianships
+              .map((g) => ({
+                name: g.guardian?.fullName?.trim() ?? 'Parent',
+                relation: g.relation,
+                phone: g.guardian?.phone ?? null,
+              })),
           },
         ]),
       );
@@ -340,6 +346,7 @@ export class MessagingService {
               student_name: info?.name ?? null,
               room_name: info?.roomName ?? null,
               guardian_names: info?.guardianNames || null,
+              parents: info?.parents ?? [],
               teacher_name: teacherName,
               last_message_at: latestMsg?.createdAt ?? t.createdAt,
               unread_count: latestMsg ? unreadCount : 0,

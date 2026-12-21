@@ -21,7 +21,7 @@ import {
   useMarkThreadRead,
 } from '../../lib/chatClient';
 
-type FamilyTab = 'feed' | 'media' | 'billing' | 'chat' | 'safety' | 'pickups' | 'learning';
+type FamilyTab = 'feed' | 'media' | 'billing' | 'chat' | 'safety' | 'pickups' | 'learning' | 'schedule';
 type FamilyModal = null | 'pickup' | 'pay' | 'allergy';
 
 export default function FamilyPortalPage() {
@@ -625,6 +625,7 @@ export default function FamilyPortalPage() {
     { id: 'safety', label: 'Parent Notes', icon: 'note_alt' },
     { id: 'pickups', label: 'Pickups', icon: 'shield_person' },
     { id: 'learning', label: 'Menu & Plan', icon: 'menu_book' },
+    { id: 'schedule', label: 'Weekly Schedule', icon: 'calendar_month' },
   ];
 
   return (
@@ -1652,15 +1653,8 @@ export default function FamilyPortalPage() {
                     {activeChannel === 'ADMIN'
                       ? 'School Admin'
                       : activeChannel === 'CLASS'
-                        ? 'Class Group'
+                        ? `Class Group${activeThread?.room_name ? ` · ${activeThread.room_name}` : ''}`
                         : activeThread?.teacher_name || 'Teacher'}
-                    {activeChannel === 'CLASS'
-                      ? activeThread?.room_name
-                        ? ` · ${activeThread.room_name}`
-                        : ''
-                      : activeThread?.student_name
-                        ? ` · ${activeThread.student_name}`
-                        : ''}
                   </div>
                 </div>
               </div>
@@ -1880,6 +1874,114 @@ export default function FamilyPortalPage() {
           </div>
           </div>
         </div>
+        );
+      })()}
+
+      {tab === 'schedule' && (() => {
+        const SCHED_DAYS: Array<{ key: 'Mon' | 'Tue' | 'Wed' | 'Thu' | 'Fri' | 'Sat'; full: string }> = [
+          { key: 'Mon', full: 'Monday' },
+          { key: 'Tue', full: 'Tuesday' },
+          { key: 'Wed', full: 'Wednesday' },
+          { key: 'Thu', full: 'Thursday' },
+          { key: 'Fri', full: 'Friday' },
+          { key: 'Sat', full: 'Saturday' },
+        ];
+        const roomName = classScheduleQuery.data?.room_name || primaryChild?.room || 'Class';
+        const allSchedules = classScheduleQuery.data?.schedules ?? [];
+        const formatTimeLabel = (t: string) => {
+          const m = /^(\d{1,2}):(\d{2})$/.exec(t.trim());
+          if (!m) return t;
+          const h24 = Number(m[1]);
+          const min = m[2];
+          const suffix = h24 >= 12 ? 'PM' : 'AM';
+          const h12 = h24 % 12 === 0 ? 12 : h24 % 12;
+          return `${String(h12).padStart(2, '0')}:${min} ${suffix}`;
+        };
+        const toMinutes = (t: string) => {
+          const m24 = /^(\d{1,2}):(\d{2})$/.exec(t.trim());
+          if (m24) return Number(m24[1]) * 60 + Number(m24[2]);
+          const m12 = /^(\d{1,2}):(\d{2})\s*(AM|PM)$/i.exec(t.trim());
+          if (m12) {
+            let h = Number(m12[1]) % 12;
+            if (m12[3].toUpperCase() === 'PM') h += 12;
+            return h * 60 + Number(m12[2]);
+          }
+          return 9999;
+        };
+        const daySchedules = allSchedules
+          .filter((s) => (s.day || 'Mon') === classScheduleDay)
+          .sort((a, b) => toMinutes(a.time) - toMinutes(b.time));
+        const activeDayFull = SCHED_DAYS.find((d) => d.key === classScheduleDay)?.full ?? classScheduleDay;
+
+        return (
+          <div className="space-y-5">
+            <div>
+              <h1 className="google-sans-flex text-2xl font-normal">Weekly Schedule</h1>
+              <p className="mt-1 text-xs text-gemini-muted">
+                Class weekly schedule and learning this week for {childFullName}.
+              </p>
+            </div>
+
+            <div className="space-y-3 rounded-3xl border border-gemini-border bg-gemini-surfaceAlt p-4 sm:p-5">
+              <div className="flex flex-wrap items-center justify-between gap-3">
+                <div>
+                  <h2 className="text-base font-semibold text-gemini-text">
+                    {roomName} — Weekly Schedule
+                  </h2>
+                  <p className="text-xs text-gemini-muted">
+                    Daily classroom routine for {childFullName}&apos;s class.
+                  </p>
+                </div>
+                <div className="flex flex-wrap gap-1 rounded-full border border-gemini-border bg-gemini-surface p-1">
+                  {SCHED_DAYS.map((d) => {
+                    const count = allSchedules.filter((s) => (s.day || 'Mon') === d.key).length;
+                    return (
+                      <button
+                        key={d.key}
+                        type="button"
+                        title={d.full}
+                        onClick={() => setClassScheduleDay(d.key)}
+                        className={`inline-flex items-center gap-1 rounded-full px-3 py-1 text-xs font-medium transition ${
+                          classScheduleDay === d.key
+                            ? 'bg-gemini-pill text-gemini-pillText shadow-sm'
+                            : 'text-gemini-muted hover:text-gemini-text'
+                        }`}
+                      >
+                        <span>{d.key}</span>
+                        {count > 0 && <span className="font-mono text-[10px] opacity-80">{count}</span>}
+                      </button>
+                    );
+                  })}
+                </div>
+              </div>
+
+              {classScheduleQuery.isLoading ? (
+                <div className="py-4 text-xs text-gemini-muted">Loading class schedule...</div>
+              ) : daySchedules.length === 0 ? (
+                <div className="rounded-2xl border border-gemini-border bg-gemini-elevated p-4 text-center text-xs text-gemini-muted">
+                  No activities scheduled for {roomName} on {activeDayFull}.
+                </div>
+              ) : (
+                <div className="space-y-2">
+                  {daySchedules.map((slot) => (
+                    <div
+                      key={slot.id}
+                      className="flex flex-wrap items-center justify-between gap-2 rounded-2xl border border-gemini-border bg-gemini-elevated px-4 py-3 shadow-[var(--card-shadow)]"
+                    >
+                      <div className="flex flex-wrap items-center gap-3">
+                        <span className="inline-flex items-center gap-1 rounded-full bg-gemini-surface px-3 py-1 font-mono text-xs font-medium text-gemini-primary">
+                          <Icon name="schedule" size={14} />
+                          {formatTimeLabel(slot.time)}
+                          {slot.end_time ? ` – ${formatTimeLabel(slot.end_time)}` : ''}
+                        </span>
+                        <span className="text-sm font-semibold text-gemini-text">{slot.block}</span>
+                      </div>
+                    </div>
+                  ))}
+                </div>
+              )}
+            </div>
+          </div>
         );
       })()}
 
@@ -2268,106 +2370,6 @@ export default function FamilyPortalPage() {
                               Allergen note: {m.allergen}
                             </div>
                           )}
-                        </div>
-                      ))}
-                    </div>
-                  )}
-                </div>
-              );
-            })()}
-
-            {/* Connected Class Weekly Schedule (Mon–Sat) */}
-            {(() => {
-              const SCHED_DAYS: Array<{ key: 'Mon' | 'Tue' | 'Wed' | 'Thu' | 'Fri' | 'Sat'; full: string }> = [
-                { key: 'Mon', full: 'Monday' },
-                { key: 'Tue', full: 'Tuesday' },
-                { key: 'Wed', full: 'Wednesday' },
-                { key: 'Thu', full: 'Thursday' },
-                { key: 'Fri', full: 'Friday' },
-                { key: 'Sat', full: 'Saturday' },
-              ];
-              const roomName = classScheduleQuery.data?.room_name || primaryChild?.room || 'Class';
-              const allSchedules = classScheduleQuery.data?.schedules ?? [];
-              const formatTimeLabel = (t: string) => {
-                const m = /^(\d{1,2}):(\d{2})$/.exec(t.trim());
-                if (!m) return t;
-                const h24 = Number(m[1]);
-                const min = m[2];
-                const suffix = h24 >= 12 ? 'PM' : 'AM';
-                const h12 = h24 % 12 === 0 ? 12 : h24 % 12;
-                return `${String(h12).padStart(2, '0')}:${min} ${suffix}`;
-              };
-              const toMinutes = (t: string) => {
-                const m24 = /^(\d{1,2}):(\d{2})$/.exec(t.trim());
-                if (m24) return Number(m24[1]) * 60 + Number(m24[2]);
-                const m12 = /^(\d{1,2}):(\d{2})\s*(AM|PM)$/i.exec(t.trim());
-                if (m12) {
-                  let h = Number(m12[1]) % 12;
-                  if (m12[3].toUpperCase() === 'PM') h += 12;
-                  return h * 60 + Number(m12[2]);
-                }
-                return 9999;
-              };
-              const daySchedules = allSchedules
-                .filter((s) => (s.day || 'Mon') === classScheduleDay)
-                .sort((a, b) => toMinutes(a.time) - toMinutes(b.time));
-              const activeDayFull = SCHED_DAYS.find((d) => d.key === classScheduleDay)?.full ?? classScheduleDay;
-
-              return (
-                <div className="space-y-3 rounded-3xl border border-gemini-border bg-gemini-surfaceAlt p-4 sm:p-5">
-                  <div className="flex flex-wrap items-center justify-between gap-3">
-                    <div>
-                      <h2 className="text-base font-semibold text-gemini-text">
-                        {roomName} — Weekly Schedule
-                      </h2>
-                      <p className="text-xs text-gemini-muted">
-                        Daily classroom routine for {childFullName}&apos;s class.
-                      </p>
-                    </div>
-                    <div className="flex flex-wrap gap-1 rounded-full border border-gemini-border bg-gemini-surface p-1">
-                      {SCHED_DAYS.map((d) => {
-                        const count = allSchedules.filter((s) => (s.day || 'Mon') === d.key).length;
-                        return (
-                          <button
-                            key={d.key}
-                            type="button"
-                            title={d.full}
-                            onClick={() => setClassScheduleDay(d.key)}
-                            className={`inline-flex items-center gap-1 rounded-full px-3 py-1 text-xs font-medium transition ${
-                              classScheduleDay === d.key
-                                ? 'bg-gemini-pill text-gemini-pillText shadow-sm'
-                                : 'text-gemini-muted hover:text-gemini-text'
-                            }`}
-                          >
-                            <span>{d.key}</span>
-                            {count > 0 && <span className="font-mono text-[10px] opacity-80">{count}</span>}
-                          </button>
-                        );
-                      })}
-                    </div>
-                  </div>
-
-                  {classScheduleQuery.isLoading ? (
-                    <div className="py-4 text-xs text-gemini-muted">Loading class schedule...</div>
-                  ) : daySchedules.length === 0 ? (
-                    <div className="rounded-2xl border border-gemini-border bg-gemini-elevated p-4 text-center text-xs text-gemini-muted">
-                      No activities scheduled for {roomName} on {activeDayFull}.
-                    </div>
-                  ) : (
-                    <div className="space-y-2">
-                      {daySchedules.map((slot) => (
-                        <div
-                          key={slot.id}
-                          className="flex flex-wrap items-center justify-between gap-2 rounded-2xl border border-gemini-border bg-gemini-elevated px-4 py-3 shadow-[var(--card-shadow)]"
-                        >
-                          <div className="flex flex-wrap items-center gap-3">
-                            <span className="inline-flex items-center gap-1 rounded-full bg-gemini-surface px-3 py-1 font-mono text-xs font-medium text-gemini-primary">
-                              <Icon name="schedule" size={14} />
-                              {formatTimeLabel(slot.time)}
-                              {slot.end_time ? ` – ${formatTimeLabel(slot.end_time)}` : ''}
-                            </span>
-                            <span className="text-sm font-semibold text-gemini-text">{slot.block}</span>
-                          </div>
                         </div>
                       ))}
                     </div>

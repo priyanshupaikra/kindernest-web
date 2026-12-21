@@ -1109,17 +1109,6 @@ export default function TeacherPortalPage() {
             <div className="mt-3 inline-flex rounded-full bg-gemini-surface p-1">
               <button
                 type="button"
-                onClick={() => setTeacherChatTab('parent')}
-                className={`rounded-full px-4 py-1.5 text-xs font-semibold transition ${
-                  teacherChatTab === 'parent'
-                    ? 'bg-gemini-pill text-gemini-pillText shadow-sm'
-                    : 'text-gemini-muted hover:text-gemini-text'
-                }`}
-              >
-                Parent + Admin
-              </button>
-              <button
-                type="button"
                 onClick={() => setTeacherChatTab('admin')}
                 className={`rounded-full px-4 py-1.5 text-xs font-semibold transition ${
                   teacherChatTab === 'admin'
@@ -1128,6 +1117,17 @@ export default function TeacherPortalPage() {
                 }`}
               >
                 Admin
+              </button>
+              <button
+                type="button"
+                onClick={() => setTeacherChatTab('parent')}
+                className={`rounded-full px-4 py-1.5 text-xs font-semibold transition ${
+                  teacherChatTab === 'parent'
+                    ? 'bg-gemini-pill text-gemini-pillText shadow-sm'
+                    : 'text-gemini-muted hover:text-gemini-text'
+                }`}
+              >
+                Parent + Admin
               </button>
               <button
                 type="button"
